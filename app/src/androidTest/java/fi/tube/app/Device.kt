@@ -44,6 +44,22 @@ class Device {
                 screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"$fmt","exact":true,"quality":360,"start":500,"end":2500$parts}]""")
                 await(screen,fmt,false)
             }
+            val resolver = screen.contentResolver
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE,"video/mp4")
+            }
+            val source = checkNotNull(resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,values))
+            try {
+                val bytes = screen.assets.open("fixture.mp4").use { it.readBytes() }
+                checkNotNull(resolver.openOutputStream(source)).use { it.write(bytes) }
+                for (policy in listOf("quality","compatible")) {
+                    val spec = org.json.JSONObject().put("format","repair").put("input",source.toString()).put("policy",policy)
+                    screen.Bridge().submit(JSONArray().put(spec).toString())
+                    await(screen,"repair",false)
+                    check(checkNotNull(resolver.openInputStream(source)).use { it.readBytes() }.contentEquals(bytes))
+                }
+            } finally { resolver.delete(source,null,null) }
             return
         }
         screen.Bridge().submit("""[{"format":"update"}]""")
@@ -71,14 +87,17 @@ class Device {
                 }
                 val uri = checkNotNull(Jobs.uri(row.getString("id")))
                 try {
-                    if (fmt=="mp4") {
+                    if (fmt=="mp4" || fmt=="repair") {
                         val reader = android.media.MediaMetadataRetriever()
                         try {
                             reader.setDataSource(screen,uri)
-                            checkNotNull(reader.getFrameAtTime())
+                            check(row.getString("detail").startsWith("Kelaus testattu"))
+                            for (time in listOf(300000L,1500000L,2600000L)) {
+                                checkNotNull(reader.getFrameAtTime(time,android.media.MediaMetadataRetriever.OPTION_CLOSEST)).recycle()
+                            }
                             val ms = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
                             if (!remote) check(ms in 2750..3250) { "duration $ms" }
-                            Log.i("DeviceCheck","$remote $fmt decoded $ms")
+                            Log.i("DeviceCheck","$remote $fmt "+row.optString("policy")+" decoded $ms")
                         } finally { reader.release() }
                     } else {
                         val image = screen.contentResolver.openInputStream(uri).use { android.graphics.BitmapFactory.decodeStream(it) }

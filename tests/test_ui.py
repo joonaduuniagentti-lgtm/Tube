@@ -18,9 +18,10 @@ class Interface(unittest.TestCase):
             (folder / "test.js").write_text("""
 window.Tube = {
   list: () => '[]',
+  repair(value) { this.fixed=value },
   submit(raw) {
     const [a,b] = JSON.parse(raw)
-    if (a.start===62500 && a.end===70000 && b.start===88000 && b.end===-1 && a.exact)
+    if (a.start===62500 && a.end===70000 && b.start===88000 && b.end===-1 && a.exact && a.policy==='quality' && this.fixed)
       document.title = 'PASS'
   }
 }
@@ -39,6 +40,11 @@ window.addEventListener('load',()=>{
   el('merge').click()
   if (!joined()) return
   el('merge').click()
+  if (el('policy').value!=='auto') return
+  el('repair').click()
+  if (!el('fix').open) return
+  el('pick').click()
+  el('policy').value='quality'
   el('save').click()
   el('name').value='Test'
   el('confirm').click()
@@ -48,6 +54,8 @@ window.addEventListener('load',()=>{
   el('seek').value=90000
   el('markIn').click()
   if (el('frame').value!=='1:30') return
+  if (!el('policyLine').hidden) return
+  el('policy').value='auto'
   el('profiles').onchange()
   if (el('format').value!=='mp4') return
   el('clip').click()

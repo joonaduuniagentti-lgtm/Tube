@@ -37,7 +37,7 @@ input[type=checkbox]{width:19px;height:19px;accent-color:var(--mint);margin:0}
 small{font-size:12.5px;color:var(--muted)}
 summary{padding:16px 0 8px;color:var(--muted);font-size:14px}
 #error:not(:empty){padding:12px 0 0;color:#ffad98;font-size:14px}
-#go{justify-content:center;min-height:54px;width:100%;font-size:16px;color:#0c2721;background:var(--mint);margin-top:18px;border-radius:15px}
+#pick,#go{justify-content:center;min-height:54px;width:100%;font-size:16px;color:#0c2721;background:var(--mint);margin-top:18px;border-radius:15px}
 #folder{display:block;text-align:center;padding:9px 0 12px}
 #jobs{border-top:1px solid var(--line);padding-top:10px}
 article{background:var(--panel);padding:12px 14px;border-radius:14px;margin-top:8px;overflow-wrap:anywhere}
@@ -82,3 +82,7 @@ article .tools{display:flex;justify-content:flex-end;gap:12px}
 #cancel{color:#ffb5a5}
 #jobs article.paused p{color:#ffd69c}
 
+#policyLine,#fix label{margin-top:14px}
+#policyHint,#fixHint{display:block;margin-top:6px}
+#fix select{background:var(--bg)}
+#repair{background:#1d322f;padding:0 12px}

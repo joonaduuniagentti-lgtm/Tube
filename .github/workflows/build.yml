@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   check:
-    if: inputs.integration
+    if: inputs.integration || contains(github.event.head_commit.message, '[online]')
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -46,6 +46,7 @@ jobs:
           which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           mkdir -p "$RUNNER_TEMP/samples" app/src/debug/assets
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -t 6 -c:v libx264 -g 12 -movflags +faststart "$RUNNER_TEMP/samples/sample.mp4"
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=160x120:r=24 -f lavfi -i anullsrc -t 3 -c:v libaom-av1 -cpu-used 8 -c:a aac app/src/debug/assets/fixture.mp4
           touch app/src/debug/assets/fixture
           sed '/^if __name__/,$d' desktop/host.py > app/src/debug/assets/host.py
           cat tests/fixture.py >> app/src/debug/assets/host.py
@@ -57,7 +58,7 @@ jobs:
           arch: x86_64
           script: |
             adb reverse tcp:8123 tcp:8123
-            gradle -PtargetAbi=x86_64 :app:connectedDebugAndroidTest
+            gradle -PtargetAbi=x86_64 -Pandroid.testInstrumentationRunnerArguments.class=${{ inputs.integration && 'fi.tube.app.Device' || 'fi.tube.app.Device#local' }} :app:connectedDebugAndroidTest
       - if: always()
         run: grep -hr -e 'DeviceCheck' -e 'AssertionError' -e 'IllegalStateException' app/build/outputs/androidTest-results | tail -15
   build:
@@ -76,6 +77,8 @@ jobs:
           gradle-version: '8.13'
       - uses: denoland/setup-deno@v2
       - name: Verify and assemble
+        env:
+          SIDE: ${{ secrets.TUBE_SIGNING == '' }}
         run: |
           node --check ui/worker.js
           node --check ui/panel.js
@@ -86,10 +89,10 @@ jobs:
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           python3 -m unittest discover tests
           deactivate
-          gradle --no-daemon :app:assembleRelease
+          gradle --no-daemon -Pside="$SIDE" :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Tube.apk
           unzip -l Tube.apk > /tmp/list
-          for asset in index.html panel.js core.js style.css host.py profiles.json; do grep "assets/$asset" /tmp/list; done
+          for asset in index.html panel.js core.js style.css host.py media.py profiles.json; do grep "assets/$asset" /tmp/list; done
           if grep -Eq 'assets/(sign.py|install.py|fixture|worker.js)' /tmp/list; then exit 1; fi
           for lib in libpython.so libqjs.so libffmpeg.so; do grep "lib/arm64-v8a/$lib" /tmp/list; done
       - name: Sign

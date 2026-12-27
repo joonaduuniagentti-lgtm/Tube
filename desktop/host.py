@@ -15,6 +15,11 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent
+if __package__:
+    from . import media
+else:
+    sys.path.insert(0,str(ROOT))
+    import media
 MOBILE = bool(os.environ.get("TUBE_BIN"))
 PROFILES = json.loads(((ROOT if MOBILE else ROOT.parent / "ui") / "profiles.json").read_text(encoding="utf-8"))
 WINDOWS = os.name == "nt"
@@ -57,7 +62,7 @@ def arguments(job, folder):
         raise ValueError("Tarkista ajat.")
     section = start > 0 or end != -1
     exact = section and job.get("exact")
-    profile = "avc" if exact and fmt == "mp4" else fmt
+    profile = fmt
     if job.get("mute") and fmt == "mp4":
         profile = "silent"
     if fmt in ("gif", "jpg", "preview"):
@@ -65,6 +70,8 @@ def arguments(job, folder):
         if fmt == "preview":
             quality = 360
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
+    if profile in ("mp4","mkv","silent"):
+        args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
@@ -72,6 +79,10 @@ def arguments(job, folder):
         args += ["--download-sections", f"*{start/1000}-{until}"]
         if exact:
             args.append("--force-keyframes-at-cuts")
+            if profile in ("mp4","mkv","silent"):
+                mux = "matroska" if fmt=="mkv" else "mp4"
+                flags = media.ENCODE + ["-c:a","aac","-b:a","192k","-f",mux]
+                args += ["--downloader-args","ffmpeg_o:"+" ".join(flags)]
     else:
         if job.get("meta") and fmt not in ("gif","jpg","preview"):
             args.append("--embed-metadata")
@@ -226,7 +237,7 @@ def execute(job, tools, out, control, work):
     def check():
         if control:
             raise Interrupted(control[0])
-    def command(cmd, capture=False):
+    def command(cmd, capture=False, trace=False):
         check()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
@@ -241,8 +252,13 @@ def execute(job, tools, out, control, work):
         error = ""
         last = 0
         output = None
+        lines = []
         try:
             for line in proc.stdout:
+                if trace and len(lines)<128 and (
+                        re.match(r"^\s*(Duration:|Stream #0:|Stream mapping:|#tb|0,)",line)
+                        or re.search(r"timestamps are unset|monoton|invalid dts|corrupt input",line,re.I)):
+                    lines.append(line[:1200])
                 if capture and line.startswith("{"):
                     output = json.loads(line)
                     continue
@@ -263,9 +279,44 @@ def execute(job, tools, out, control, work):
         check()
         if code or (capture and not output):
             raise RuntimeError(diagnosis(error))
-        return output
+        return "".join(lines) if trace else output
 
+    ff = [ffmpeg,"-nostdin","-loglevel","error","-y"]
+    mode = job.get("policy","auto")
     fmt = job["format"]
+    if fmt=="repair":
+        if MOBILE:
+            source = work / "input.media"
+        else:
+            marker = work/"selection"
+            if not marker.exists():
+                try:
+                    import tkinter
+                    from tkinter import filedialog
+                except ImportError as exc:
+                    raise RuntimeError("Videon valinta vaatii Pythonin Tk-tuen.") from exc
+                root = tkinter.Tk()
+                root.withdraw()
+                root.attributes("-topmost", True)
+                try:
+                    chosen = filedialog.askopenfilename(parent=root,title="Valitse video",
+                        filetypes=[("Video","*.mp4 *.mkv *.mov *.webm *.m4v *.avi *.3gp"),("Kaikki","*")])
+                finally:
+                    root.destroy()
+                if not chosen:
+                    raise Interrupted("cancel")
+                marker.write_text(chosen,encoding="utf-8")
+            source = Path(marker.read_text(encoding="utf-8"))
+        if not source.is_file():
+            raise ValueError("Valitse tiedosto uudelleen.")
+        name = "Tube-" + job["id"][:8] if MOBILE else source.stem[:48]
+        target = work/"final"/(name+"-korjattu.mp4")
+        result = media.finish(source,target,mode,ff,command,report,True)
+        check()
+        if MOBILE:
+            return result
+        out.mkdir(exist_ok=True,parents=True)
+        return publish(result,out)
     pieces = job.get("pieces") or [dict(start=job["start"], end=job["end"])]
     if not 1 <= len(pieces) <= 16 or len(pieces)>1 and fmt not in ("mp4","mkv","mp3","m4a","opus"):
         raise ValueError("Tarkista rajaukset.")
@@ -304,7 +355,6 @@ def execute(job, tools, out, control, work):
             raise RuntimeError("Tiedostoa ei muodostunut. Tarkista ajat ja valittu laatu.")
         files.append(max(candidates,key=lambda p:p.stat().st_size))
         ready.touch()
-    ff = [ffmpeg,"-nostdin","-loglevel","error","-y"]
     result = files[0]
     if len(files)>1:
         report("running","Yhdistetään…")
@@ -317,6 +367,9 @@ def execute(job, tools, out, control, work):
     check()
     if not result.stat().st_size:
         raise RuntimeError("Tyhjä tulos. Tarkista ajoitus.")
+    if fmt in ("mp4","mkv"):
+        result = media.finish(result,work/"final"/result.name,mode,ff,command,report)
+        check()
     if job.get("verify"):
         command(ff+["-xerror","-i",str(result),"-map","0:v:0","-frames:v","5","-f","null","-"])
         frame=work/"verify.jpg"
@@ -390,7 +443,8 @@ def main():
         elif isinstance(result,dict):
             report("done","Valmis",100,preview=result)
         else:
-            report("done",result.name,100,path=str(result))
+            checked = job["format"] in ("mp4","mkv","repair")
+            report("done",result.name,100,path=str(result),checked=checked)
     except Interrupted as e:
         report(str(e),"Tauolla" if str(e)=="paused" else "Peruttu")
     except Exception as e:

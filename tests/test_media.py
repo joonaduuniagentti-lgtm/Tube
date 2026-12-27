@@ -57,3 +57,55 @@ class Media(unittest.TestCase):
                         length = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
                                                          "-of","csv=p=0",str(target)])
                         self.assertAlmostEqual(float(length),3 if fmt=="mp4" else 2,delta=.18)
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"),"CI")
+    def test_choice(self):
+        import yt_dlp
+        def choose(policy,limit):
+            args=host.arguments(dict(key="Ab_01234-56",format="mp4",quality=limit,
+                                     start=0,end=-1,policy=policy),Path("."))
+            params=yt_dlp.parse_options(args).ydl_opts
+            formats=[dict(format_id=name,width=h*16//9,height=h,vcodec=c,acodec="none",ext="mp4",
+                          url="https://example.invalid/"+name) for name,h,c in
+                     [("avc",1080,"avc1.640028"),("av1",1080,"av01.0.08M.08"),("vp9",2160,"vp9")]]
+            formats.append(dict(format_id="audio",vcodec="none",acodec="mp4a.40.2",ext="m4a",
+                                url="https://example.invalid/a"))
+            with yt_dlp.YoutubeDL(dict(params,quiet=True)) as engine:
+                result=engine.process_ie_result(dict(id="sample",title="sample",formats=formats,
+                    extractor="test",extractor_key="Test",webpage_url="https://example.invalid/"),download=False)
+                return result["requested_formats"][0]["format_id"]
+        self.assertEqual(choose("auto",1080),"avc")
+        self.assertEqual(choose("quality",1080),"av1")
+        for mode in host.media.POLICIES:
+            self.assertEqual(choose(mode,2160),"vp9")
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),"FFmpeg")
+    @patch.object(host,"report")
+    def test_repair(self,report):
+        tools = {name: shutil.which(name) or name for name in ("ffmpeg","ffprobe","yt-dlp","deno")}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            source = path/"sample.mp4"
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x120:r=24","-f","lavfi",
+                "-i","anullsrc","-t","5","-c:v","mpeg4","-g","120","-c:a","aac",str(source)],check=True)
+            data = source.read_bytes()
+            def digest(file,stream):
+                return subprocess.check_output(["ffmpeg","-v","error","-i",str(file),"-map","0:"+stream,
+                                                "-c","copy","-f","hash","-"])
+            for mode in ["quality","compatible"]:
+                work=path/mode
+                work.mkdir()
+                (work/"selection").write_text(str(source),encoding="utf-8")
+                result=host.execute(dict(format="repair",policy=mode),tools,path,[],work)
+                self.assertEqual(data,source.read_bytes())
+                self.assertTrue(host.media.layout(result))
+                self.assertEqual(digest(source,"a"),digest(result,"a"))
+                if mode=="quality":
+                    self.assertEqual(digest(source,"v"),digest(result,"v"))
+                else:
+                    frames=subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-skip_frame","nokey",
+                        "-show_entries","frame=pts_time:stream=codec_name","-of","csv=p=0",str(result)],text=True)
+                    self.assertIn("h264",frames)
+                    times=[float(line.split(",")[0]) for line in frames.splitlines() if line[:1].isdigit()]+[5]
+                    self.assertGreaterEqual(len(times),4)
+                    self.assertLessEqual(max(b-a for a,b in zip(times,times[1:])),2)

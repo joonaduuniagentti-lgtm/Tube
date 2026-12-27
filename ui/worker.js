@@ -38,7 +38,7 @@ function pump() {
     if (running !== job) return
     if (msg.preview) await chrome.storage.session.set({preview:{...msg.preview,key:job.key,id:job.id}})
     if (msg.state === 'running') Object.assign(job,{detail:msg.detail,percent:msg.percent})
-    else finish(msg.state,msg.detail)
+    else finish(msg.state,msg.checked ? 'Kelaus testattu · '+msg.detail : msg.detail)
     await save()
   }))
   channel.onDisconnect.addListener(()=>{

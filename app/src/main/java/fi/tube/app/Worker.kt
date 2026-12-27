@@ -74,8 +74,29 @@ class Worker : Service() {
                 Jobs.set(id,"done","Ajan tasalla " + YoutubeDL.versionName(this).orEmpty(),100)
                 return
             }
+            if (j.getString("format") == "repair") {
+                dir.mkdirs()
+                val staged = File(dir,"input.media")
+                if (!staged.isFile) {
+                    progress(id,"Luetaan valittua videota…")
+                    val part = File(dir,"input.tmp")
+                    val source = Uri.parse(j.getString("input"))
+                    checkNotNull(contentResolver.openInputStream(source)).use { input ->
+                        part.outputStream().use { output ->
+                            val buffer = ByteArray(256*1024)
+                            while (Jobs.live(id)) {
+                                val n = input.read(buffer)
+                                if (n<0) break
+                                output.write(buffer,0,n)
+                            }
+                        }
+                    }
+                    if (!Jobs.live(id)) return
+                    check(part.length()>0 && part.renameTo(staged)) { "Videota ei voitu lukea." }
+                }
+            }
             val tools = File(noBackupFilesDir,"engine").apply { mkdirs() }
-            for (name in listOf("host.py","profiles.json")) {
+            for (name in listOf("host.py","media.py","profiles.json")) {
                 assets.open(name).use { input -> File(tools,name).outputStream().use { input.copyTo(it) } }
             }
             root.mkdirs()
@@ -129,9 +150,10 @@ class Worker : Service() {
             val file = File(reply.getString("path")).canonicalFile
             require(file.path.startsWith(dir.canonicalPath + "/") && file.isFile && file.length() > 0)
             progress(id,"Tallennetaan…")
-            publish(file,id)
+            publish(file,id,reply.optBoolean("checked"))
         } catch (e: Exception) {
-            val message = e.message.orEmpty()
+            val message = if (j.optString("format")=="repair" && (e is SecurityException || e is java.io.FileNotFoundException))
+                "Tiedoston käyttöoikeus puuttuu. Valitse video uudelleen." else e.message.orEmpty()
             val detail = when {
                 message.contains("403") -> "Pääsy estetty (403). Kokeile päivitystä."
                 message.contains("Requested format") -> "Laatua ei saatavilla. Kokeile muuta muotoa tai nopeaa rajausta."
@@ -147,7 +169,7 @@ class Worker : Service() {
         }
     }
 
-    private fun publish(file: File, id: String) {
+    private fun publish(file: File, id: String, checked: Boolean) {
         val raw = getSharedPreferences("settings",0).getString("folder",null)
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
         val values = ContentValues().apply {
@@ -178,7 +200,8 @@ class Worker : Service() {
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING,0)
             if (raw == null) check(contentResolver.update(uri,values,null,null) > 0)
-            done = Jobs.set(id,"done",file.name,100,uri)
+            val detail = if (checked) "Kelaus testattu · " + file.name else file.name
+            done = Jobs.set(id,"done",detail,100,uri)
         } finally {
             if (!done) { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }
         }

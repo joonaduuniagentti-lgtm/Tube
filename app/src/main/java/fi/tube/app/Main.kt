@@ -84,8 +84,16 @@ class Main : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if (requestCode != 11 || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
+        if (requestCode == 12 || requestCode == 13) {
+            if (uri.scheme != "content") return
+            val spec = JSONObject().put("format","repair").put("input",uri.toString())
+                .put("policy",if (requestCode == 13) "compatible" else "quality")
+            Bridge().submit(JSONArray().put(spec).toString())
+            return
+        }
+        if (requestCode != 11) return
         try {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             getSharedPreferences("settings",0).edit().putString("folder",uri.toString()).apply()
@@ -119,6 +127,16 @@ class Main : Activity() {
             if (reset) getSharedPreferences("settings",0).edit().remove("folder").apply()
             else runOnUiThread { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 .addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION),11) }
+        }
+        @JavascriptInterface fun repair(compatible: Boolean) {
+            runOnUiThread {
+                val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    type = "video/*"
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                startActivityForResult(picker,if (compatible) 13 else 12)
+            }
         }
         @JavascriptInterface fun pause(id: String) = Jobs.pause(id)
         @JavascriptInterface fun resume(id: String) {
@@ -165,6 +183,11 @@ class Main : Activity() {
 
 fun validate(j: JSONObject) {
     if (j.optString("format") == "update") return
+    require(j.optString("policy","auto") in listOf("auto","quality","compatible"))
+    if (j.optString("format")=="repair") {
+        require(Uri.parse(j.getString("input")).scheme=="content")
+        return
+    }
     require(j.getString("key").matches(Regex("[a-zA-Z0-9_-]{11}")))
     require(j.getString("format") in listOf("mp4","mkv","mp3","m4a","opus","gif","jpg","preview"))
     require(j.getInt("quality") in listOf(2160,1440,1080,720,480,360))
@@ -208,6 +231,7 @@ object Jobs {
     @Synchronized fun set(id: String, state: String, detail: String, percent: Int = -1, uri: Uri? = null): Boolean {
         if (!live(id) && !(row(id)?.optString("state") == "pausing" && state == "paused")) return false
         row(id)!!.put("state",state).put("detail",detail).put("percent",percent).put("uri",uri?.toString())
+        if (state !in active) row(id)?.remove("input")
         if (state != "running") save()
         return true
     }
@@ -240,6 +264,7 @@ object Jobs {
         val job = row(id) ?: return
         if (job.optString("state") !in active) return
         if (job.optString("state")=="paused") Thread { File(root,id).deleteRecursively() }.start()
+        job.remove("input")
         job.put("state","cancel").put("detail","Peruttu")
         save()
         signal(id,false)

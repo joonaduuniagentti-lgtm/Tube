@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id)
 const mobile = !!window.Tube
 const {range,parse,time} = Core
-const fields = ["format","quality","exact","meta","subs","merge","mute","width","fps"]
+const fields = ["format","quality","policy","exact","meta","subs","merge","mute","width","fps"]
 const cuts = () => [...$('rows').children]
 let clipping = false
 let lastList = ''
@@ -34,9 +34,8 @@ function estimate() {
     const list=ranges()
     if (list.some(r=>duration(r)<=0)) return
     const seconds=list.reduce((sum,r)=>sum+duration(r),0)/1000
-    const q=Number($('quality').value)
-    const target=format()==='mp4' && clipping && $('exact').checked ? Math.min(1080,q) : q
-    const rates=(media?.rates||[]).filter(([h,rate,kind])=>h<=target && (format()==='mkv'||kind==='mp4'))
+    const target=Number($('quality').value)
+    const rates=(media?.rates||[]).filter(([h])=>h<=target)
     const best=rates.sort(([a,x],[b,y])=>b-a||y-x)[0]
     const videoRate=best?.[1]||({360:700,480:1200,720:2500,1080:5000,1440:9500,2160:18000})[target]
     const kbps=({mp3:245,m4a:130,opus:135,gif:Number($('width').value)**2*Number($('fps').value)*0.0015})[format()] ||
@@ -143,11 +142,18 @@ function refresh() {
   $('cuts').hidden = !clipping
   $('more').hidden = clipping||still
   $('captions').hidden = !video
+  $('policyLine').hidden = !video
+  const exact=clipping && $('exact').checked
+  $('policyHint').textContent=exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
+    auto:'Suosii H.264:ää, jos sitä on saatavilla parhaalla sallitulla tarkkuudella.',
+    quality:'Säilyttää valitun lähteen kuvan ja äänen ilman uutta pakkausta.',
+    compatible:'H.264 ja AAC. Muuntaa tarvittaessa, mikä vie aikaa ja voi hieman heikentää laatua.'
+  })[$('policy').value]
   $('limit').hidden = !video && !still && !gif
   $('full').setAttribute('aria-pressed',String(!clipping))
   $('clip').setAttribute('aria-pressed',String(clipping))
   $('hint').textContent = !$('exact').checked ? 'Nopea tila voi aloittaa hieman ennen valittua kohtaa.'
-    : $('format').value==='mp4' ? 'Käsittely vie aikaa. Tarkka MP4 käyttää H.264-kuvaa, yleensä enintään 1080p.' : 'Tarkka rajaus voi viedä aikaa.'
+    : 'Tarkka rajaus voi viedä aikaa.'
   $('action').textContent = !clipping ? 'Lataa' : cuts().length > 1 ? 'Lataa ' + cuts().length + ' leikettä' : 'Lataa leike'
   if (gif) $('hint').textContent='Valitse 0,1–30 sekunnin väli. Yksi GIF jokaista väliä kohti.'
   if (joined()) $('action').textContent='Yhdistä ja lataa'
@@ -243,7 +249,7 @@ async function send(action, value) {
 }
 function spec(r) {
   return {key:parse($('source').value).key,format:$('format').value,quality:Number($('quality').value),
-    mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
+    policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
     meta:$('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
 }
 function display(rows) {
@@ -272,6 +278,7 @@ function display(rows) {
     if (job.format==='jpg') label.textContent='JPG · '+job.key+' · '+time(job.start)
     if (job.pieces) label.textContent=job.format.toUpperCase()+' · '+job.pieces.length+' osaa'
     if (job.format==='preview') label.textContent='Esikatselu'
+    if (job.format==='repair') label.textContent=job.policy==='compatible'?'Korjaus · H.264':'Korjaus · indeksi'
     detail.textContent = job.detail
     if (['running','queue','paused','pausing'].includes(job.state)) {
       if (!update && job.format!=='preview') {
@@ -298,6 +305,7 @@ function display(rows) {
     } else {
       btn.textContent = 'Yritä uudelleen'
       btn.onclick = guard(()=>{
+        if (job.format==='repair') return openFix(job.policy)
         const {id,uri,path,detail,percent,state,...request}=job
         return send('submit',[request])
       })
@@ -414,6 +422,24 @@ function mark(index) {
 }
 $('markIn').onclick=()=>mark(0)
 $('markOut').onclick=()=>mark(1)
+function openFix(mode='compatible') {
+  $('fixMode').value=mode
+  $('fixMode').onchange()
+  $('fix').showModal()
+}
+$('repair').onclick=()=>openFix()
+$('dismiss').onclick=()=>$('fix').close()
+$('fixMode').onchange=()=>{
+  $('fixHint').textContent=$('fixMode').value==='compatible'
+    ? 'Suositus, jos kelaus hyppää alkuun. Kuva pakataan uudelleen tihein avainkuvin. Laatu voi hieman heikentyä.'
+    : 'Rakentaa MP4-indeksin uudelleen. Kuva ja ääni säilyvät alkuperäisinä.'
+}
+$('pick').onclick=guard(async()=>{
+  const policy=$('fixMode').value
+  $('fix').close()
+  if (mobile) Tube.repair(policy==='compatible')
+  else await send('submit',[{format:'repair',policy}])
+})
 $('tools').onclick=()=>$('settings').showModal()
 $('close').onclick=()=>$('settings').close()
 $('choose').onclick=guard(()=>mobile?Tube.choose(false):send('choose'))

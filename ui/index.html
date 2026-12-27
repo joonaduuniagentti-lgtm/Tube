@@ -10,7 +10,7 @@
 <script src="panel.js" defer></script>
 </head>
 <body>
-<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>2.0</small></h1>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>2.1</small></h1>
 <div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset">Asetukset</button></div></header>
 <dialog id="settings">
 <div class="bar"><h2>Asetukset</h2><button id="close">Sulje</button></div>
@@ -24,8 +24,19 @@
 <small id="version"></small>
 <button id="builds" hidden>Avaa koonnit</button>
 </dialog>
+<dialog id="fix" aria-labelledby="fixTitle">
+<div class="bar"><h2 id="fixTitle">Korjaa video</h2><button id="dismiss">Sulje</button></div>
+<p>Alkuperäinen säilyy.</p>
+<small>Tube tallentaa uuden MP4-kopion ja testaa kelauksen.</small>
+<label>Korjaustapa<select id="fixMode" aria-describedby="fixHint">
+<option value="compatible">H.264 + AAC</option>
+<option value="quality">Uusi indeksi</option>
+</select></label>
+<small id="fixHint"></small>
+<button id="pick">Valitse video</button>
+</dialog>
 <main>
-<label for="source">Linkki</label>
+<div class="bar"><label for="source">Linkki</label><button id="repair">Korjaa video</button></div>
 <div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa linkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
 <div class="bar"><small id="title"></small><button id="inspect">Hae esikatselu</button></div>
 <section id="studio" hidden>
@@ -49,6 +60,14 @@
 <div class="pair">
 <label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option><option value="gif">GIF</option><option value="jpg">JPG · kuva</option></select></label>
 <label id="limit">Enimmäislaatu<select id="quality"><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
+</div>
+<div id="policyLine">
+<label>Tallennustapa<select id="policy" aria-describedby="policyHint">
+<option value="auto">Automaattinen</option>
+<option value="quality">Paras kuvanlaatu</option>
+<option value="compatible">Paras yhteensopivuus</option>
+</select></label>
+<small id="policyHint"></small>
 </div>
 <div class="pair" id="gif" hidden>
 <label>Leveys<select id="width"><option>320</option><option selected>540</option><option>720</option></select></label>
