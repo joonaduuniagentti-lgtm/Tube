@@ -2,11 +2,113 @@
 const $ = id => document.getElementById(id)
 const mobile = !!window.Tube
 const {range,parse,time} = Core
-const fields = ['format','quality','exact','meta','subs']
+const fields = ["format","quality","exact","meta","subs","merge","mute","width","fps"]
 const cuts = () => [...$('rows').children]
 let clipping = false
 let lastList = ''
 let activeKey = ''
+let activeRow, media, sheet, previewId
+const format = ()=>$('format').value
+const joined = ()=>clipping && cuts().length>1 && $('merge').checked && !['gif','jpg'].includes(format())
+const saved = new Map(JSON.parse(localStorage.getItem('saved')||'[]'))
+const valueKey = el=>el.type==='checkbox'?'checked':'value'
+function profiles(name='') {
+  $('profiles').length = 1
+  for (const [label] of saved) $('profiles').add(new Option(label,label))
+  $('profiles').value=name
+  $('delete').hidden=!name
+  localStorage.setItem('saved',JSON.stringify([...saved]))
+}
+function ranges() {
+  if (format()==='jpg') return [{start:Core.ms($('frame').value || '0'),end:-1}]
+  return clipping ? cuts().map(row=>{
+    const [a,b]=row.querySelectorAll('input')
+    return range(a.value,b.value)
+  }) : [{start:0,end:-1}]
+}
+function duration(r) { return r.end<0 ? (media?.duration||0)-r.start : r.end-r.start }
+function estimate() {
+  $('estimate').textContent=''
+  try {
+    if (format()==='jpg') return
+    const list=ranges()
+    if (list.some(r=>duration(r)<=0)) return
+    const seconds=list.reduce((sum,r)=>sum+duration(r),0)/1000
+    const q=Number($('quality').value)
+    const target=format()==='mp4' && clipping && $('exact').checked ? Math.min(1080,q) : q
+    const rates=(media?.rates||[]).filter(([h,rate,kind])=>h<=target && (format()==='mkv'||kind==='mp4'))
+    const best=rates.sort(([a,x],[b,y])=>b-a||y-x)[0]
+    const videoRate=best?.[1]||({360:700,480:1200,720:2500,1080:5000,1440:9500,2160:18000})[target]
+    const kbps=({mp3:245,m4a:130,opus:135,gif:Number($('width').value)**2*Number($('fps').value)*0.0015})[format()] ||
+      videoRate + (format()==='mp4' && $('mute').checked ? 0 : 135)
+    const size=kbps*seconds/8000
+    $('estimate').textContent=time(Math.round(seconds*1000))+'  ·  Arvio yhteensä '+(size<1000 ? Math.max(.1,size).toFixed(1)+' Mt' : (size/1000).toFixed(2)+' Gt').replace('.',',')
+  } catch {}
+}
+function draw() {
+  estimate()
+  if (!media || !media.duration) return
+  const now=Number($('seek').value)
+  $('position').textContent=time(now)
+  const {offset,span,columns,rows,fps}=media
+  const ready=sheet?.naturalWidth>0
+  const inSheet=t=>ready && t>=offset && t<offset+span
+  function picture(context,t,x,y,w,h) {
+    if (!inSheet(t)) return
+    const frame=Math.min(columns*rows-1,Math.floor((t-offset)*fps/1000))
+    const dx=sheet.naturalWidth/columns,dy=sheet.naturalHeight/rows
+    context.drawImage(sheet,(frame%columns)*dx,Math.floor(frame/columns)*dy,dx,dy,x,y,w,h)
+  }
+  $('screen').hidden=!inSheet(now)
+  const ctx=$('screen').getContext('2d')
+  if (inSheet(now)) {
+    const k=Math.min(640*columns/sheet.naturalWidth,360*rows/sheet.naturalHeight)
+    const w=sheet.naturalWidth/columns*k,h=sheet.naturalHeight/rows*k
+    ctx.clearRect(0,0,640,360)
+    picture(ctx,now,(640-w)/2,(360-h)/2,w,h)
+  }
+  $('caption').textContent=!inSheet(now)?'Hae esikatselu valitusta kohdasta.':fps?'Esikatselukuva on suuntaa antava.':'Kansikuva • esikatseluruutuja ei saatavilla'
+  const rail=$('rail').getContext('2d')
+  rail.fillStyle='#283541'
+  rail.fillRect(0,0,880,92)
+  for(let i=0;i<7;i++) picture(rail,media.duration*(i+.5)/7,i*126,0,126,92)
+  rail.fillStyle='#07121a66'
+  rail.fillRect(0,0,880,92)
+  try {
+    if (clipping) ranges().forEach((r,i)=>{
+      rail.fillStyle=cuts()[i]===activeRow?'#aaffd675':'#bfbeff6b'
+      rail.fillRect(r.start/media.duration*880,0,duration(r)/media.duration*880,92)
+    })
+  } catch {}
+}
+function loadMedia(data) {
+  if (!data || data.key!==activeKey || previewId===data.id) return
+  previewId=data.id
+  media=data
+  sheet=null
+  $('title').textContent=data.title
+  $('studio').hidden=!data.duration
+  $('duration').textContent=time(data.duration)
+  $('seek').max=Math.max(1,data.duration-1)
+  if (data.image) {
+    sheet=new Image()
+    sheet.onload=draw
+    sheet.src='data:image/'+(data.image.startsWith('UklG')?'webp':data.image.startsWith('iVB')?'png':'jpeg')+';base64,'+data.image
+  }
+  draw()
+}
+function resetMedia() {
+  $('studio').hidden=true
+  $('title').textContent=''
+  $('seek').max=359999999
+  $('seek').value=0
+  media=sheet=activeRow=previewId=null
+}
+function selectRow(row) {
+  activeRow=row
+  cuts().forEach(r=>r.classList.toggle('selected',r===row))
+  draw()
+}
 
 const warning = message => { $('error').textContent = message || '' }
 const guard = fn => async () => {
@@ -23,16 +125,36 @@ function settings(save) {
   } catch {}
 }
 function refresh() {
-  const video = ['mp4','mkv'].includes($('format').value)
+  const video = ['mp4','mkv'].includes(format())
+  const gif=format()==='gif', still=format()==='jpg'
+  $('full').parentElement.hidden=gif||still
+  if (still) clipping=false
+  if (gif && !clipping) {
+    clipping=true
+    if (!cuts().length) add('0:00','0:03')
+  }
+  $('still').hidden=!still
+  $('gif').hidden=!gif
+  $('silent').hidden=format()!=='mp4'
+  $('mergeLine').hidden=gif||still||cuts().length<2
+  $('exact').parentElement.hidden=gif
+  $('markIn').textContent=still?'Aseta kuva':'Aseta alku'
+  $('markOut').hidden=still
   $('cuts').hidden = !clipping
-  $('more').hidden = clipping
+  $('more').hidden = clipping||still
   $('captions').hidden = !video
-  $('limit').hidden = !video
+  $('limit').hidden = !video && !still && !gif
   $('full').setAttribute('aria-pressed',String(!clipping))
   $('clip').setAttribute('aria-pressed',String(clipping))
   $('hint').textContent = !$('exact').checked ? 'Nopea tila voi aloittaa hieman ennen valittua kohtaa.'
     : $('format').value==='mp4' ? 'Käsittely vie aikaa. Tarkka MP4 käyttää H.264-kuvaa, yleensä enintään 1080p.' : 'Tarkka rajaus voi viedä aikaa.'
   $('action').textContent = !clipping ? 'Lataa' : cuts().length > 1 ? 'Lataa ' + cuts().length + ' leikettä' : 'Lataa leike'
+  if (gif) $('hint').textContent='Valitse 0,1–30 sekunnin väli. Yksi GIF jokaista väliä kohti.'
+  if (joined()) $('action').textContent='Yhdistä ja lataa'
+  if (still) $('action').textContent='Tallenna kuva'
+  if (gif) $('action').textContent='Luo GIF'
+  cuts().forEach((r,i)=>r.querySelector('.up').hidden=!i)
+  draw()
   $('add').disabled = cuts().length >= 16
   for (const row of cuts()) row.querySelector('.remove').hidden = cuts().length === 1
 }
@@ -61,7 +183,7 @@ function add(a='',b='') {
   inputs[0].value = a
   inputs[1].value = b
   row.oninput = (evt) => {
-    if (evt) remember()
+    if (evt) { remember(); draw() }
     const info = row.querySelector('small')
     try {
       const r = range(inputs[0].value,inputs[1].value)
@@ -77,12 +199,17 @@ function add(a='',b='') {
       row.oninput(true)
     })
   })
-  row.querySelector('.remove').onclick = () => { row.remove(); refresh(); remember() }
+  row.onfocusin=()=>selectRow(row)
+  row.onclick=()=>{ if (row.isConnected) selectRow(row) }
+  row.querySelector('.up').onclick=()=>{ $('rows').insertBefore(row,row.previousElementSibling); refresh(); remember() }
+  row.querySelector('.remove').onclick = () => { row.remove(); selectRow(cuts()[0]); refresh(); remember() }
   $('rows').append(row)
+  selectRow(row)
   row.oninput()
   refresh()
 }
 window.receive = function(text) {
+  resetMedia()
   $('source').value = text
   $('rows').replaceChildren()
   activeKey = ''
@@ -91,11 +218,14 @@ window.receive = function(text) {
   try {
     const v = parse(text)
     activeKey = v.key
+    $('seek').value=v.start
+    $('frame').value=time(v.start)
+    $('rows').replaceChildren()
     $('source').value = 'https://youtu.be/'+v.key
     if (v.start || v.end !== -1) {
       add(time(v.start),v.end < 0 ? '' : time(v.end))
       mode(true)
-    }
+    } else refresh()
   } catch(e) { warning(e.message) }
 }
 async function send(action, value) {
@@ -104,6 +234,8 @@ async function send(action, value) {
     if (result?.error) throw Error(result.error)
     return result
   }
+  if (action === 'pause') Tube.pause(value)
+  if (action === 'resume') Tube.resume(value)
   if (action === 'submit') Tube.submit(JSON.stringify(value))
   if (action === 'cancel') Tube.cancel(value)
   if (action === 'clear') Tube.clear()
@@ -111,13 +243,17 @@ async function send(action, value) {
 }
 function spec(r) {
   return {key:parse($('source').value).key,format:$('format').value,quality:Number($('quality').value),
+    mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
     meta:$('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
 }
 function display(rows) {
   const serialized = JSON.stringify(rows)
   if (lastList === serialized) return
   lastList = serialized
+  rows=rows.filter(j=>j.format!=='preview'||j.state!=='done')
   $('jobs').hidden = !rows.length
+  $('inspect').disabled=rows.some(j=>j.format==='preview' && ['running','queue'].includes(j.state))
+  $('inspect').textContent=$('inspect').disabled?'Haetaan…':'Hae esikatselu'
   $('list').replaceChildren()
   for (const job of rows) {
     const article = document.createElement('article')
@@ -132,8 +268,17 @@ function display(rows) {
     const update = job.format === 'update'
     const bounds = job.start || job.end >= 0 ? ' · '+time(job.start)+' – '+(job.end < 0 ? 'loppu' : time(job.end)) : ''
     label.textContent = update ? 'Moottori' : job.format.toUpperCase()+' · '+job.key+bounds
+    if (job.pieces) label.textContent=job.format.toUpperCase()+' · '+job.pieces.length+' osaa'
+    if (job.format==='preview') label.textContent='Esikatselu'
     detail.textContent = job.detail
-    if (job.state === 'running' || job.state === 'queue') {
+    if (['running','queue','paused','pausing'].includes(job.state)) {
+      if (!update && job.format!=='preview') {
+        const pause=document.createElement('button')
+        pause.textContent=job.state==='paused'?'Jatka':'Tauko'
+        pause.disabled=job.state==='pausing'
+        pause.onclick=guard(()=>send(job.state==='paused'?'resume':'pause',job.id))
+        bar.insertBefore(pause,btn)
+      }
       btn.textContent = 'Peru'
       btn.hidden = update
       btn.onclick = guard(()=>send('cancel',job.id))
@@ -151,8 +296,8 @@ function display(rows) {
     } else {
       btn.textContent = 'Yritä uudelleen'
       btn.onclick = guard(()=>{
-        const {key,format,quality,start,end,meta,subs,exact} = job
-        return send('submit',[{key,format,quality,start,end,meta,subs,exact}])
+        const {id,uri,path,detail,percent,state,...request}=job
+        return send('submit',[request])
       })
     }
     $('list').append(article)
@@ -160,13 +305,13 @@ function display(rows) {
 }
 $('go').onclick = guard(async()=>{
   parse($('source').value)
-  const jobs = clipping ? cuts().map(row=>{
-    const [a,b] = row.querySelectorAll('input')
-    if (!a.value.trim() && !b.value.trim()) throw Error('Anna alku tai loppu.')
-    const r = range(a.value,b.value)
-    if (!r.start && r.end < 0) throw Error('Anna myös loppu tai valitse koko video.')
-    return spec(r)
-  }) : [spec({start:0,end:-1})]
+  const selected=ranges()
+  for (const r of selected) {
+    if (clipping && !r.start && r.end<0) throw Error('Anna alku tai loppu.')
+    if (format()==='gif' && (r.end-r.start<100 || r.end-r.start>30000)) throw Error('Anna 0,1–30 sekunnin GIF-väli.')
+    if (media?.duration && (r.start>=media.duration || r.end>media.duration)) throw Error('Aika ylittää videon keston.')
+  }
+  const jobs=joined()?[{...spec(selected[0]),pieces:selected}]:selected.map(spec)
   if (new Set(jobs.map(j=>j.start+'/'+j.end)).size !== jobs.length) throw Error('Sama väli on valittu kahdesti.')
   settings(true)
   $('go').disabled = true
@@ -186,6 +331,7 @@ $('source').oninput = () => {
 $('reset').onclick = () => {
   if (!mobile) chrome.storage.session.remove('draft')
   activeKey = ''
+  resetMedia()
   $('source').value = ''
   $('rows').replaceChildren()
   mode(false)
@@ -198,11 +344,18 @@ $('clip').onclick = () => { warning(); mode(true); remember() }
 $('clear').onclick = guard(()=>send('clear'))
 for (const id of fields) $(id).onchange = () => { settings(true); refresh() }
 settings(false)
+profiles()
+resetMedia()
 refresh()
 if (mobile) {
   $('update').hidden = false
   $('update').onclick = guard(()=>send('submit',[{format:'update'}]))
-  const poll = () => { if (!document.hidden) display(JSON.parse(Tube.list())) }
+  const poll = () => {
+    if (document.hidden) return
+    display(JSON.parse(Tube.list()))
+    if (Tube.peek && Tube.peek()) loadMedia(JSON.parse(Tube.peek()))
+    if (Tube.folder) folder(Tube.folder())
+  }
   poll()
   setInterval(poll,500)
 } else {
@@ -220,6 +373,75 @@ if (mobile) {
       }
     } catch {}
   })
-  chrome.storage.local.get('jobs').then(({jobs})=>display(jobs || []))
-  chrome.storage.onChanged.addListener(changes=>{ if (changes.jobs) display(changes.jobs.newValue || []) })
+  chrome.storage.local.get(['jobs','destination']).then(({jobs,destination})=>{ display(jobs || []); folder(destination) })
+  chrome.storage.session.get('preview').then(({preview})=>loadMedia(preview))
+  chrome.storage.onChanged.addListener(changes=>{
+    if (changes.jobs) display(changes.jobs.newValue || [])
+    if (changes.preview) loadMedia(changes.preview.newValue)
+    if (changes.destination) folder(changes.destination.newValue)
+  })
 }
+
+function folder(destination) {
+  $('folder').textContent=$('destination').textContent=destination || 'Lataukset / Tube'
+}
+$('inspect').onclick=guard(async()=>{
+  const seconds=Number($('seek').value) || 0
+  await send('submit',[{...spec({start:seconds,end:-1}),format:'preview'}])
+})
+$('seek').oninput=draw
+$('backward').onclick=()=>{ $('seek').value=Number($('seek').value)-1000; draw() }
+$('forward').onclick=()=>{ $('seek').value=Number($('seek').value)+1000; draw() }
+function mark(index) {
+  if (format()==='jpg') {
+    $('frame').value=time(Number($('seek').value))
+    return
+  }
+  mode(true)
+  const row=activeRow?.isConnected ? activeRow : cuts()[0]
+  selectRow(row)
+  row.querySelectorAll('input')[index].value=time(Number($('seek').value))
+  row.oninput(true)
+}
+$('markIn').onclick=()=>mark(0)
+$('markOut').onclick=()=>mark(1)
+$('tools').onclick=()=>$('settings').showModal()
+$('close').onclick=()=>$('settings').close()
+$('choose').onclick=guard(()=>mobile?Tube.choose(false):send('choose'))
+$('default').onclick=guard(()=>mobile?Tube.choose(true):send('default'))
+$('update').onclick=guard(()=>{ $('settings').close(); return send('submit',[{format:'update'}]) })
+$('save').onclick=()=>{ $('new').hidden=!$('new').hidden; $('name').focus() }
+$('confirm').onclick=guard(()=>{
+  const name=$('name').value.trim()
+  if (!name) throw Error('Anna profiilille nimi.')
+  saved.set(name,Object.fromEntries(fields.map(id=>[id,$(id)[valueKey($(id))]])))
+  profiles(name)
+  $('new').hidden=true
+  $('name').value=''
+})
+$('delete').onclick=()=>{ saved.delete($('profiles').value); profiles() }
+$('profiles').onchange=()=>{
+  const data=saved.get($('profiles').value)
+  $('delete').hidden=!data
+  if (data) {
+    for (const id of fields) if (id in data) $(id)[valueKey($(id))]=data[id]
+    settings(true)
+    refresh()
+  }
+}
+window.versionResult = latest=>{
+  const version=mobile?Tube.version():chrome.runtime.getManifest().version
+  const newer=latest && latest.localeCompare(version,'en',{numeric:true})>0
+  $('version').textContent='Asennettu '+version+' · '+(!latest?'Tarkistus ei onnistunut':newer?'Uusi versio '+latest:'Ajan tasalla')
+  $('builds').hidden=false
+}
+$('releases').onclick=async()=>{
+  $('version').textContent='Tarkistetaan…'
+  if (mobile) Tube.checkVersion()
+  else {
+    try { versionResult((await send('version')).version) }
+    catch { versionResult('') }
+  }
+}
+$('builds').onclick=()=>mobile?Tube.releases():chrome.tabs.create({url:'https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml'})
+

@@ -44,7 +44,7 @@ class Device {
                 val reader = android.media.MediaMetadataRetriever()
                 try {
                     reader.setDataSource(screen,uri)
-                    checkNotNull(reader.frameAtTime)
+                    checkNotNull(reader.getFrameAtTime())
                     Log.i("DeviceCheck","decoded")
                 } finally {
                     reader.release()

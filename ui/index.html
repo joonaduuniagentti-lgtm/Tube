@@ -3,34 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Tube</title>
 <link rel="stylesheet" href="style.css">
 <script src="core.js" defer></script>
 <script src="panel.js" defer></script>
 </head>
 <body>
-<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube</h1>
-<button id="update" hidden>Päivitä moottori</button><button id="tab" hidden>Nykyinen sivu</button></header>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>2.0</small></h1>
+<div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset">Asetukset</button></div></header>
+<dialog id="settings">
+<div class="bar"><h2>Asetukset</h2><button id="close">Sulje</button></div>
+<p>Tallennuskansio</p><small id="destination"></small>
+<div class="bar"><button id="choose">Valitse kansio</button><button id="default">Palauta oletus</button></div>
+<p>Päivitykset</p>
+<button id="update" hidden>Päivitä moottori</button>
+<button id="releases">Tarkista sovelluspäivitys</button>
+<small id="version"></small>
+<button id="builds" hidden>Avaa koonnit</button>
+</dialog>
 <main>
 <label for="source">Linkki</label>
 <div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa linkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
+<div class="bar"><small id="title"></small><button id="inspect">Hae esikatselu</button></div>
+<section id="studio" hidden>
+<canvas id="screen" width="640" height="360" aria-label="Esikatselu"></canvas>
+<div class="bar"><b id="position"></b><small id="duration"></small></div>
+<div class="rail"><canvas id="rail" width="880" height="92"></canvas><input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Aikajana"></div>
+<div class="bar"><button id="backward">−1 s</button><button id="markIn">Aseta alku</button><button id="markOut">Aseta loppu</button><button id="forward">+1 s</button></div>
+<small id="caption"></small>
+</section>
 <div class="modes"><button id="full" aria-pressed="true">Koko video</button><button id="clip" aria-pressed="false">Rajaa aika</button></div>
 <section id="cuts" hidden>
 <div class="pair"><span>Alku</span><span>Loppu</span></div>
 <div id="rows"></div>
 <button id="add">＋ Lisää väli</button>
+<label class="option" id="mergeLine"><input type="checkbox" id="merge">Yhdistä tässä järjestyksessä</label>
 <label class="option"><input id="exact" type="checkbox" checked>Tarkka leikkaus</label>
 <small id="hint"></small>
 </section>
+<div class="bar profiles"><select id="profiles" aria-label="Profiilit"><option value="">Omat profiilit</option></select><button id="save">Tallenna</button><button id="delete" hidden>Poista</button></div>
+<div id="new" class="bar" hidden><input id="name" maxlength="24" placeholder="Profiilin nimi"><button id="confirm">Lisää</button></div>
 <div class="pair">
-<label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option></select></label>
+<label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option><option value="gif">GIF</option><option value="jpg">JPG · kuva</option></select></label>
 <label id="limit">Enimmäislaatu<select id="quality"><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
 </div>
+<div class="pair" id="gif" hidden>
+<label>Leveys<select id="width"><option>320</option><option selected>540</option><option>720</option></select></label>
+<label>Kuvaa/s<select id="fps"><option>8</option><option selected>12</option><option>16</option></select></label>
+</div>
+<label id="still" hidden>Kuvan ajankohta<input id="frame" placeholder="0:00" maxlength="13"></label>
+<label class="option" id="silent"><input type="checkbox" id="mute">Ilman ääntä</label>
 <details id="more"><summary>Lisävalinnat</summary>
 <label class="option"><input type="checkbox" id="meta" checked>Liitä metatiedot ja luvut</label>
 <label class="option" id="captions"><input type="checkbox" id="subs">Upota tekstitykset · FI / EN</label>
 </details>
+<small id="estimate"></small>
 <div id="error" role="alert"></div>
 <button id="go"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="action">Lataa</span></button>
 <small id="folder">Lataukset / Tube</small>
@@ -38,6 +66,6 @@
 <section id="jobs" hidden><div class="bar"><h2>Jono ja historia</h2><button id="clear">Tyhjennä historia</button></div><div id="list"></div></section>
 <template id="row"><div class="cut">
 <div class="pair"><input aria-label="Alku" placeholder="0:00" maxlength="13" autocomplete="off"><input aria-label="Loppu" placeholder="Loppuun" maxlength="13" autocomplete="off"></div>
-<div class="bar"><button class="point">Alku nyt</button><button class="point">Loppu nyt</button><small></small><button class="remove">Poista</button></div>
+<div class="bar"><button class="point">Alku nyt</button><button class="point">Loppu nyt</button><small></small><button class="up" aria-label="Siirrä ylemmäs">↑</button><button class="remove">Poista</button></div>
 </div></template>
 </body></html>

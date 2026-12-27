@@ -97,6 +97,17 @@ class Main : Activity() {
     inner class Bridge {
         @JavascriptInterface fun peek() = Jobs.preview
         @JavascriptInterface fun version() = BuildConfig.VERSION_NAME
+        @JavascriptInterface fun checkVersion() {
+            Thread {
+                val latest = runCatching {
+                    val link = java.net.URL("https://raw.githubusercontent.com/joonaduuniagentti-lgtm/Tube/main/ui/manifest.json")
+                    val connection = link.openConnection().apply { connectTimeout = 8000; readTimeout = 8000 }
+                    val body = connection.getInputStream().bufferedReader().use { it.readText() }
+                    JSONObject(body).getString("version")
+                }.getOrDefault("")
+                runOnUiThread { if (!isDestroyed) screen.evaluateJavascript("window.versionResult(" + JSONObject.quote(latest) + ")",null) }
+            }.start()
+        }
         @JavascriptInterface fun releases() {
             runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml"))) }
         }
@@ -168,7 +179,7 @@ object Jobs {
     private val active = setOf("queue","running","paused","pausing")
     @Volatile var preview = ""
     private lateinit var root: File
-    private var pipe: Pair<String,Process>? = null
+    private var pipe: Pair<String,java.lang.Process>? = null
 
     @Synchronized fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -200,7 +211,7 @@ object Jobs {
         return true
     }
 
-    @Synchronized fun attach(id: String, p: Process) {
+    @Synchronized fun attach(id: String, p: java.lang.Process) {
         pipe = id to p
         if (!live(id)) signal(id, row(id)?.optString("state")=="pausing")
     }
