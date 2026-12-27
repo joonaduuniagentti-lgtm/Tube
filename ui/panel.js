@@ -248,7 +248,7 @@ function refresh() {
     codec!=='source' ? 'Muunnetaan tarvittaessa. Koodaus voi kestää pitkään ja edellyttää laitetukea.' : ''
   $('policyHint').textContent=codec==='hdr' ? 'HDR säilyy ilman uudelleenpakkausta.' :
     codec!=='source' ? 'Valittu kuvan muoto ohittaa tallennustavan koodekkisuosituksen.' : smart ? 'Kopioi ehjät H.264-jaksot ja pakkaa reunat. Tarvittaessa pakkaa koko leikkeen.' : exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
-    auto:'Suosii H.264:ää, jos sitä on saatavilla parhaalla sallitulla tarkkuudella.',
+    auto:'Suosii H.264:ää parhaalla sallitulla tarkkuudella. Laiteoptimointi voi muuntaa kuvan tarvittaessa.',
     quality:'Säilyttää valitun lähteen kuvan ja äänen ilman uutta pakkausta.',
     compatible:'H.264 ja AAC. Muuntaa tarvittaessa, mikä vie aikaa ja voi hieman heikentää laatua.'
   })[$('policy').value]

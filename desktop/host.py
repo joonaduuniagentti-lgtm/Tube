@@ -191,8 +191,9 @@ def diagnosis(raw):
     for tests, explanation in [
         (("failed to extract any player response","unable to extract initial player"), "Palvelu ei antanut soittimen tietoja. Päivitä moottori ja tarkista verkkoyhteys."),
         (("drm protected","drm-protected"),"Suojattua videota ei voi tallentaa."),
-        (("login required","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
+        (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
         (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
+        (("http error 412","precondition failed"),"Palvelu hylkäsi pyynnön (412). Kokeile myöhemmin uudelleen."),
         (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista moottorin päivitys."),
         (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
         (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),

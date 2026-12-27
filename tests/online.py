@@ -7,15 +7,15 @@ import tempfile
 from desktop import host
 
 samples = {
-    "Bilibili":"www.bilibili.com/video/BV1bK411W797?p=1",
-    "Vimeo":"vimeo.com/33951933",
-    "Dailymotion":"www.dailymotion.com/video/x5kes7",
+    "Bilibili":"www.bilibili.com/video/BV1vL411G7N7/",
+    "Vimeo":"vimeo.com/1084537",
+    "Dailymotion":"www.dailymotion.com/video/x9yfz8u",
     "Twitch":"www.twitch.tv/videos/6528877",
     "Instagram":"www.instagram.com/reel/Chunk8-jurw/",
     "TikTok":"www.tiktok.com/@patroxofficial/video/6742501081818877190",
     "Facebook":"www.facebook.com/cnn/videos/10155529876156509/",
-    "X":"x.com/BTNBrentYarina/status/705235433198714880",
-    "Reddit":"www.reddit.com/r/aww/comments/90bu6w/heat_index_was_110_degrees_so_we_offered_him_a/",
+    "X":"x.com/starwars/status/665052190608723968",
+    "Reddit":"www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/",
     "File":"developer.mozilla.org/shared-assets/videos/flower.mp4",
     "YouTube":None,
 }
@@ -46,6 +46,15 @@ def check(name):
                 return host.diagnosis(p.stderr)
             info = json.loads(p.stdout)
             item = (info.get("entries") or [info])[0]
+            if any(f.get("acodec")=="none" and f.get("vcodec") not in (None,"none") for f in item.get("formats") or []):
+                opts = host.arguments(job,folder)
+                opts[opts.index("-f")+1]="bv[acodec=none][height<=?1080]"
+                clip = subprocess.run(["yt-dlp","--js-runtimes","deno",*opts],capture_output=True,timeout=80,text=True)
+                output=next(folder.glob("*.mp4"),None)
+                if clip.returncode or not output:
+                    return "formats OK, clip failed "+host.diagnosis(clip.stderr)
+                subprocess.run(["ffmpeg","-v","error","-xerror","-i",str(output),"-map","0:V:0","-f","null","-"],check=True)
+                return f"verified {output.stat().st_size}"
             return "formats OK" if item.get("formats") or item.get("url") else "no formats"
     except Exception as exc:
         return host.diagnosis(str(exc))
@@ -57,5 +66,5 @@ if __name__=="__main__":
         results = dict(zip(samples,pool.map(check,samples)))
     for name,value in results.items():
         print("Remote check",name,value[:170])
-    if not all(v.startswith(("verified","formats OK")) for v in results.values()):
+    if not all((v.startswith("verified") or v=="formats OK") for v in results.values()):
         raise SystemExit(1)
