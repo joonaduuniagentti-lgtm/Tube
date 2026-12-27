@@ -268,6 +268,7 @@ function display(rows) {
     const update = job.format === 'update'
     const bounds = job.start || job.end >= 0 ? ' · '+time(job.start)+' – '+(job.end < 0 ? 'loppu' : time(job.end)) : ''
     label.textContent = update ? 'Moottori' : job.format.toUpperCase()+' · '+job.key+bounds
+    if (job.verify) label.textContent='Yhteystesti'
     if (job.pieces) label.textContent=job.format.toUpperCase()+' · '+job.pieces.length+' osaa'
     if (job.format==='preview') label.textContent='Esikatselu'
     detail.textContent = job.detail
@@ -290,7 +291,7 @@ function display(rows) {
       }
     } else if (job.state === 'done') {
       btn.textContent = mobile ? 'Avaa' : 'Valmis'
-      btn.hidden = update
+      btn.hidden = update || job.verify
       if (mobile) btn.onclick = guard(()=>send('open',job.id))
       else btn.disabled = true
     } else {
@@ -445,3 +446,7 @@ $('releases').onclick=async()=>{
 }
 $('builds').onclick=()=>mobile?Tube.releases():chrome.tabs.create({url:'https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml'})
 
+$('verify').onclick=guard(()=>{
+  $('settings').close()
+  return send('submit',[{key:'YE7VzlLtp-4',format:'mp4',mute:true,start:15000,end:18500,quality:360,verify:true}])
+})

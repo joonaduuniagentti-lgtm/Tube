@@ -11,7 +11,6 @@ import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
@@ -28,7 +27,13 @@ def read(stream):
     size, = struct.unpack("=I", head)
     if not 0 < size <= 16384:
         raise ValueError("Invalid size")
-    return json.loads(stream.read(size))
+    data = bytearray()
+    while len(data) < size:
+        chunk = stream.read(size-len(data))
+        if not chunk:
+            raise EOFError("Lyhyt viesti.")
+        data.extend(chunk)
+    return json.loads(data)
 
 
 def report(state, detail, percent=-1, **extra):
@@ -286,9 +291,12 @@ def execute(job, tools, out, control, work):
         report("running",f"Osa {i+1} / {len(pieces)}" if len(pieces)>1 else ("Rajataan…" if a or b>=0 else "Haetaan…"))
         ext = "mp4" if fmt in ("gif","jpg") else fmt
         if len(pieces)>1:
-            args[args.index("-o")+1] = str(sub / "part.%(ext)s").replace("%(","§(").replace("%","%%").replace("§(","%(")
+            args[args.index("-o")+1] = str(sub).replace("%","%%") + os.sep + "part.%(ext)s"
         ready = sub/"ready"
         if not ready.exists():
+            for previous in sub.iterdir():
+                if previous.is_file() and (a or b>=0 or not previous.stat().st_size):
+                    previous.unlink()
             command(base+args)
         candidates = [p for p in sub.glob("*."+ext) if p.is_file() and p.stat().st_size>0]
         if not candidates:
@@ -308,6 +316,13 @@ def execute(job, tools, out, control, work):
     check()
     if not result.stat().st_size:
         raise RuntimeError("Tyhjä tulos. Tarkista ajoitus.")
+    if job.get("verify"):
+        command(ff+["-xerror","-i",str(result),"-map","0:v:0","-frames:v","5","-f","null","-"])
+        frame=work/"verify.jpg"
+        command(ff+["-i",str(result),"-frames:v","1",str(frame)])
+        if not frame.is_file() or frame.stat().st_size<100:
+            raise RuntimeError("Videota ei voitu avata.")
+        return "verified"
     if MOBILE:
         return result
     out.mkdir(parents=True,exist_ok=True)
@@ -325,14 +340,24 @@ def main():
         return
     config = Path.home()/".fi.tube.app"
     base = Path.cwd() if MOBILE else config / "work"
-    identifier = str(uuid.UUID(job["id"]))
+    if not MOBILE and job.get("version"):
+        with urllib.request.urlopen("https://raw.githubusercontent.com/joonaduuniagentti-lgtm/Tube/main/ui/manifest.json",timeout=10) as response:
+            version = json.load(response)["version"]
+        return report("done","",version=version)
+    if not MOBILE and job.get("default"):
+        (config/"folder").unlink(missing_ok=True)
+        return report("done","")
+    identifier = str(uuid.UUID(job["id"])) if "id" in job else str(uuid.uuid4())
     work = base / identifier
     if job.get("discard"):
         shutil.rmtree(work,ignore_errors=True)
         return report("cancel","Peruttu")
     if not MOBILE and job.get("choose"):
-        import tkinter
-        from tkinter import filedialog
+        try:
+            import tkinter
+            from tkinter import filedialog
+        except ImportError:
+            return report("error","Asenna Pythonin Tk-tuki ensin.")
         root = tkinter.Tk()
         root.withdraw()
         path = filedialog.askdirectory(mustexist=True)
@@ -359,7 +384,9 @@ def main():
             if (config/"folder").exists():
                 out = Path((config/"folder").read_text(encoding="utf-8"))
         result = execute(job,tools,out,control,work)
-        if isinstance(result,dict):
+        if result == "verified":
+            report("done","Testi onnistui. Kuvavirta ladattiin ja avattiin.",100)
+        elif isinstance(result,dict):
             report("done","Valmis",100,preview=result)
         else:
             report("done",result.name,100,path=str(result))

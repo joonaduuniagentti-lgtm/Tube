@@ -116,6 +116,10 @@ class Worker : Service() {
             if (!Jobs.live(id)) return
             val reply = result ?: error(lastLine.ifBlank { "Moottori ei vastannut." })
             if (reply.optString("state") != "done") error(reply.optString("detail"))
+            if (j.optBoolean("verify")) {
+                Jobs.set(id,"done",reply.optString("detail"),100)
+                return
+            }
             if (reply.has("preview")) {
                 Jobs.preview = reply.getJSONObject("preview").put("id",id).put("key",j.getString("key")).toString()
                 Jobs.set(id,"done","Valmis",100)

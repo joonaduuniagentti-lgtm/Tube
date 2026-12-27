@@ -1,6 +1,10 @@
 name: Build
 on:
   workflow_dispatch:
+    inputs:
+      integration:
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['app/**', 'ui/**', 'desktop/**', '*.gradle', 'tests/**']
@@ -8,7 +12,7 @@ permissions:
   contents: read
 jobs:
   check:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.integration
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -23,7 +27,7 @@ jobs:
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           PYTHONPATH=. python3 tests/online.py
   device:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Integration'
+    if: inputs.integration || github.event.head_commit.message == 'Integration'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -62,17 +66,35 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
+      - uses: denoland/setup-deno@v2
       - name: Verify and assemble
         run: |
           node --check ui/worker.js
           node --check ui/panel.js
           node --test tests/*.mjs
+          python3 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          pip -q install "yt-dlp[default]"
+          which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           python3 -m unittest discover tests
+          deactivate
           gradle --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Tube.apk
           unzip -l Tube.apk > /tmp/list
           for lib in libpython.so libqjs.so libffmpeg.so; do grep "lib/arm64-v8a/$lib" /tmp/list; done
-          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify Tube.apk
+      - name: Sign
+        env:
+          STORE: ${{ github.ref == 'refs/heads/main' && secrets.TUBE_SIGNING || '' }}
+        run: |
+          tool="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          if [[ -n "$STORE" ]]; then
+            umask 077
+            export PASS="${STORE%%:*}"
+            printf '%s' "${STORE#*:}" | base64 -d > "$RUNNER_TEMP/tube.p12"
+            trap 'rm -f "$RUNNER_TEMP/tube.p12"' EXIT
+            "$tool" sign --ks "$RUNNER_TEMP/tube.p12" --ks-pass env:PASS --ks-key-alias tube Tube.apk
+          fi
+          "$tool" verify --print-certs Tube.apk
           sha256sum Tube.apk
       - uses: actions/upload-artifact@v4
         with:
