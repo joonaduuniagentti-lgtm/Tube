@@ -139,6 +139,9 @@ class Main : Activity() {
                 startActivityForResult(picker,if (compatible) 13 else 12)
             }
         }
+        @JavascriptInterface fun dropLookup(token: String) {
+            runOnUiThread { Jobs.dropLookup(token) }
+        }
         @JavascriptInterface fun pause(id: String) = Jobs.pause(id)
         @JavascriptInterface fun resume(id: String) {
             runOnUiThread { Jobs.resume(id)?.let { startTasks(JSONArray().put(it)) } }
@@ -168,7 +171,7 @@ class Main : Activity() {
                         spec.put("id", UUID.randomUUID().toString())
                             .put("state", "queue").put("detail", "Jonossa")
                     }
-                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    if (!tasks[0].has("lookup") && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED && !getPreferences(0).contains("asked")) {
                         getPreferences(0).edit().putBoolean("asked", true).apply()
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
@@ -225,10 +228,20 @@ object Jobs {
         while (rows.count { it.optString("state") !in active } > 30) {
             rows.removeAt(rows.indexOfLast { it.optString("state") !in active })
         }
-        prefs.edit().putString("data", list()).apply()
+        prefs.edit().putString("data",JSONArray(rows.filterNot { it.has("lookup") }).toString()).apply()
     }
     private fun row(id: String) = rows.find { it.optString("id") == id }
-    @Synchronized fun add(j: JSONObject) { if (row(j.getString("id")) == null) rows.add(0, JSONObject(j.toString())); save() }
+    @Synchronized fun dropLookup(token: String) {
+        rows.filter { it.has("lookup") && (token.isEmpty() || token==it.optString("lookup")) }.forEach {
+            signal(it.getString("id"),false)
+            rows.remove(it)
+        }
+    }
+    @Synchronized fun add(j: JSONObject) {
+        if (j.has("lookup")) dropLookup("")
+        if (row(j.getString("id")) == null) rows.add(0, JSONObject(j.toString()))
+        save()
+    }
     @Synchronized fun list() = JSONArray(rows).toString()
     @Synchronized fun uri(id: String): Uri? = row(id)?.optString("uri")?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
     @Synchronized fun clear() { rows.removeAll { it.optString("state") !in active }; save() }
@@ -238,6 +251,7 @@ object Jobs {
         row(id)!!.put("state",state).put("detail",detail).put("percent",percent).put("uri",uri?.toString())
         if (state !in active) row(id)?.remove("input")
         if (state=="done") row(id)?.remove("link")
+        if (state=="done" && row(id)?.has("lookup")==true) rows.removeAll { it.optString("id")==id }
         if (state != "running") save()
         return true
     }

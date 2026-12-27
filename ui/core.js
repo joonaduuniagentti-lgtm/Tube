@@ -36,6 +36,13 @@
     const host = url.hostname.replace(/^(www|m|music)\./, '')
     if (url.username || url.password || url.port || url.href.length>4096 || !host.includes('.') ||
         /(?:^|\.)(?:localhost|local|internal|lan|\d+)$/.test(host)) throw Error('Tarkista verkko-osoite.')
+    if (host==='bilibili.com') {
+      const match=url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?video\/((?:bv[a-z0-9]{10}|av\d+))\/?$/i)
+      if (match) {
+        url.hostname='www.bilibili.com'
+        url.pathname='/video/'+match[1]
+      }
+    }
     const parts = url.pathname.split('/')
     const p = url.searchParams
     const hash = new URLSearchParams(url.hash.slice(1))

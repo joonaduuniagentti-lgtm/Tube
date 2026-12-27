@@ -68,6 +68,10 @@ def address(job,resolve=False):
             or url.port not in (None,443) or not re.fullmatch(r"[a-z0-9.-]+\.[a-z][a-z0-9-]+",host)
             or host.endswith((".local",".internal",".lan",".localhost")) or url.path in ("","/")):
         raise ValueError("Tarkista verkko-osoite.")
+    if host in ("bilibili.com","www.bilibili.com","m.bilibili.com"):
+        match = re.fullmatch(r"/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?video/(bv[a-z0-9]{10}|av\d+)/?",url.path,re.I)
+        if match:
+            return url._replace(netloc="www.bilibili.com",path="/video/"+match[1]).geturl()
     if not any(host==d or host.endswith("."+d) for d in DOMAINS):
         if not re.search(r"\.(mp4|mov|m4v|webm|mkv|avi|ts|m3u8|mpd|ogv|flv|3gp)$",url.path,re.I):
             raise ValueError("Linkin tyyppiä ei tueta.")
@@ -100,6 +104,8 @@ def arguments(job, folder):
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     if job.get("link"):
         args += ["--playlist-items","1"]
+        if link.startswith("https://www.bilibili.com/video/"):
+            args.append("--check-formats")
         if profile in ("mp4","mkv","silent"):
             i = args.index("-f")+1
             q = f"[height<=?{quality}]"
@@ -189,6 +195,8 @@ class Interrupted(Exception):
 
 def diagnosis(raw):
     for tests, explanation in [
+        (("invalid data found when processing input","error opening input files","moov atom not found"),
+         "Videoraitaa ei voitu avata. Tarkista linkki uudelleen tai kokeile toista tarkkuutta."),
         (("failed to extract any player response","unable to extract initial player"), "Palvelu ei antanut soittimen tietoja. Päivitä moottori ja tarkista verkkoyhteys."),
         (("drm protected","drm-protected"),"Suojattua videota ei voi tallentaa."),
         (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
@@ -211,7 +219,44 @@ def diagnosis(raw):
     return re.sub(r"https?://\S+", "…", raw.strip().splitlines()[-1] if raw.strip() else "Käsittely epäonnistui.")[:200]
 
 
-def inspect_video(info, start):
+def details(info):
+    if info.get("entries"):
+        info = next((entry for entry in info["entries"] if entry),{}) or {}
+    return info
+
+
+def summary(info):
+    info = details(info)
+    video = [f for f in info.get("formats") or [] if f.get("vcodec")!="none" and
+             f.get("protocol")!="mhtml" and f.get("url") and not f.get("has_drm")]
+    heights = [int(f["height"]) for f in video if f.get("height")]
+    data = inspect_video(info,0,False)
+    data.update(author=str(info.get("uploader") or info.get("channel") or "")[:100],
+                height=max(heights,default=0),available=bool(video))
+    if not data["title"] or data["title"].startswith(("https://","http://")):
+        data["title"]="Video"
+    thumbs = [info.get("thumbnail")]+[t.get("url") for t in reversed(info.get("thumbnails") or [])]
+    tried = 0
+    for url in dict.fromkeys(thumbs):
+        if not url:
+            continue
+        if url.startswith("//"):
+            url = "https:"+url
+        if url.startswith("http://"):
+            url = "https://"+url[7:]
+        if not safe_image(url):
+            continue
+        try:
+            data["cover"]=image(url)
+            break
+        except (ValueError,OSError):
+            tried += 1
+            if tried>=2:
+                break
+    return data
+
+
+def inspect_video(info, start, pictures=True):
     seconds = float(info.get("duration") or 0)
     formats = info.get("formats") or []
     rates = []
@@ -223,7 +268,7 @@ def inspect_video(info, start):
         if rate:
             rates.append([int(f["height"]),round(rate),f["ext"]])
     data = dict(title=str(info.get("title",""))[:160],duration=round(seconds*1000),rates=rates[:100])
-    if not seconds:
+    if not seconds or not pictures:
         return data
     sheets = [f for f in formats if f.get("protocol") == "mhtml" and f.get("fragments") and f.get("columns") and f.get("rows")]
     for f in sorted(sheets,key=lambda x: abs((x.get("width") or 0)-160)):
@@ -254,12 +299,27 @@ def inspect_video(info, start):
 
 
 def safe_image(url):
-    parsed = urllib.parse.urlsplit(url)
-    return parsed.scheme == "https" and (parsed.hostname or "").endswith(".ytimg.com")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = parsed.hostname or ""
+        domains = ("ytimg.com","hdslb.com","biliimg.com","bilivideo.com","bilibili.tv","vimeocdn.com",
+                   "dmcdn.net","ttvnw.net","jtvnw.net","twitchcdn.net","cdninstagram.com","fbcdn.net",
+                   "tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","twimg.com","redd.it","redditmedia.com")
+        return (parsed.scheme=="https" and parsed.username is None and parsed.port in (None,443)
+                and any(host==d or host.endswith("."+d) for d in domains))
+    except ValueError:
+        return False
+
+
+class ThumbnailRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if not safe_image(newurl):
+            raise ValueError()
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 
 def image(url):
-    with urllib.request.urlopen(url,timeout=10) as result:
+    with urllib.request.build_opener(ThumbnailRedirect).open(url,timeout=5) as result:
         content = result.read(420001)
         if len(content)>420000 or not content.startswith((b"\xff\xd8",b"RIFF",b"\x89PNG")):
             raise ValueError()
@@ -406,10 +466,15 @@ def execute(job, tools, out, control, work):
     address(job,True)
     arguments(job,work)
     if fmt == "preview":
-        report("running","Haetaan aikajanaa…")
+        lookup = job.get("lookup")
+        report("running","Tarkistetaan linkkiä…" if lookup else "Haetaan aikajanaa…")
         info = command(base+["--ignore-config","--no-playlist","--playlist-items","1","--skip-download","--dump-single-json",
-            "--ignore-no-formats-error","--socket-timeout","15","--retries","2",
+            "--ignore-no-formats-error","--socket-timeout","8" if lookup else "15","--retries","0" if lookup else "2",
             arguments(job,work)[-1]],True)
+        info = details(info)
+        if lookup:
+            check()
+            return dict(summary(info),lookup=lookup)
         data = inspect_video(info,job["start"])
         if job.get("play") or job.get("link") and not data["duration"]:
             start = job["start"]
@@ -417,7 +482,10 @@ def execute(job, tools, out, control, work):
             if end<=start:
                 raise ValueError("Valitse aikaisempi aloituskohta.")
             report("running","Valmistellaan esikatselua…")
-            spec = dict(job,format="mp4",quality=360,mute=True,exact=True,end=end,policy="auto",codec="source",smart=False)
+            quality = min((int(f["height"]) for f in info.get("formats") or []
+                if f.get("height") and f.get("vcodec")!="none" and f.get("protocol")!="mhtml"),default=360)
+            limit = next((h for h in (360,480,720,1080,1440,2160,4320) if h>=quality),4320)
+            spec = dict(job,format="mp4",quality=limit,mute=True,exact=True,end=end,policy="auto",codec="source",smart=False)
             command(base+arguments(spec,work))
             clip = next(work.glob("*.mp4"),None)
             if not clip:

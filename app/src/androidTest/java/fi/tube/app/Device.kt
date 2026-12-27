@@ -20,7 +20,7 @@ class Device {
 
     private fun runCheck(online: Boolean) {
         val test = InstrumentationRegistry.getInstrumentation()
-        val key = "YE7VzlLtp-4"
+        val key = if (online) "YE7VzlLtp-4" else "Ab_01234-56"
         val screen = test.startActivitySync(Intent(test.targetContext,Main::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             action = Intent.ACTION_SEND
@@ -39,6 +39,25 @@ class Device {
         Jobs.clear()
         if (!online) {
             org.junit.Assume.assumeTrue(test.targetContext.assets.list("")!!.contains("fixture"))
+            val summaryReady = CountDownLatch(1)
+            test.runOnMainSync {
+                val view = screen.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as WebView
+                val poll = object: Runnable {
+                    override fun run() {
+                        view.evaluateJavascript("""
+                            !document.getElementById('summary').hidden &&
+                            document.getElementById('title').textContent.length>0 &&
+                            document.getElementById('status').className==='good'
+                        """.trimIndent()) { ok ->
+                            if (ok=="true") summaryReady.countDown()
+                            else if (summaryReady.count>0) view.postDelayed(this,300)
+                        }
+                    }
+                }
+                view.post(poll)
+            }
+            check(summaryReady.await(30,TimeUnit.SECONDS)) { "metadata "+Jobs.list().take(250) }
+            Log.i("DeviceCheck","metadata OK")
             for (fmt in listOf("mp4","gif","jpg")) {
                 val parts = if (fmt=="mp4") ""","pieces":[{"start":500,"end":2500},{"start":3000,"end":4000}]""" else ""
                 screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"$fmt","exact":true,"quality":360,"start":500,"end":2500$parts}]""")
@@ -52,7 +71,7 @@ class Device {
             test.runOnMainSync {
                 val view = screen.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as WebView
                 view.evaluateJavascript("""
-                    window.receive('https://youtu.be/Ab_01234-56')
+                    window.receive('https://youtu.be/Ab_01234-56',false)
                     loadMedia(JSON.parse(Tube.peek('')))
                 """.trimIndent(),null)
                 val poll = object: Runnable {

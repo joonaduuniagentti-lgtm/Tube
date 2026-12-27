@@ -186,3 +186,29 @@ class Media(unittest.TestCase):
             self.assertEqual(len(encoded),120)
             self.assertEqual(encoded[36:84],frames(source)[48:96])
             self.assertEqual(host.media.cut(ff,source,out,100,800,command,lambda *_:None),0)
+
+    def test_lookup(self):
+        item = dict(title="Esimerkki",uploader="Tekijä",duration=75.53,
+                    formats=[dict(height=2160,vcodec="none",url="audio"),dict(height=720,vcodec="avc1",url="video")],
+                    thumbnail="https://i0.hdslb.com/bfs/archive/sample.jpg")
+        with patch.object(host,"image",return_value="image") as cover:
+            data = host.summary(dict(entries=[item]))
+            cover.assert_called_once_with(item["thumbnail"])
+        self.assertEqual((data["author"],data["height"],data["duration"],data["cover"]),("Tekijä",720,75530,"image"))
+        self.assertTrue(data["available"])
+        with patch.object(host,"image",side_effect=TimeoutError()):
+            data = host.summary(dict(item,formats=[]))
+        self.assertNotIn("cover",data)
+        self.assertFalse(data["available"])
+        self.assertFalse(host.safe_image("https://i0.hdslb.com.evil.example/a.jpg"))
+        self.assertFalse(host.safe_image("https://i0.hdslb.com@localhost/test.jpg"))
+        self.assertFalse(host.safe_image("http://i0.hdslb.com/test.jpg"))
+        self.assertIn("Videoraitaa",host.diagnosis("ERROR: Postprocessing: Error opening input files: Invalid data found when processing input"))
+
+    def test_locale(self):
+        spec=dict(key="net_demo_1",format="mp4",quality=720,start=0,end=-1,
+                  link="https://www.bilibili.com/zh-Hans/video/BV1vL411G7N7/?p=2&t=12")
+        for fmt in ["preview","mp4","mkv","mp3"]:
+            args=host.arguments(dict(spec,format=fmt),Path("."))
+            self.assertEqual(args[-1],"https://www.bilibili.com/video/BV1vL411G7N7?p=2&t=12")
+            self.assertIn("--check-formats",args)

@@ -76,3 +76,46 @@ window.addEventListener('load',()=>{
                 "--user-data-dir="+work+"/profile","--virtual-time-budget=1500",
                 "--dump-dom",index.as_uri()],capture_output=True,timeout=35)
             self.assertTrue(b"<title>PASS</title>" in result.stdout, result.stderr[-900:])
+
+    def test_card(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder=Path(work)/"ui"
+            shutil.copytree("ui",folder)
+            index=folder/"index.html"
+            index.write_text(index.read_text().replace('<script src="core.js"', '<script src="test.js"></script><script src="core.js"'))
+            (folder/"test.js").write_text("""
+let count=0
+window.Tube={
+  list:()=> '[]',
+  submit(raw) {
+    const [j]=JSON.parse(raw)
+    if (!j.lookup || j.play || j.format!=='preview' || j.link!=='https://www.bilibili.com/video/BV1vL411G7N7') return
+    count++
+    if (count===1) {
+      display([{...j,state:'error',detail:'Yhteys katkesi'}])
+      if (document.getElementById('retryInfo').hidden) return
+      document.getElementById('retryInfo').click()
+      return
+    }
+    loadMedia({...j,id:'new',title:'Testi',author:'Tekijä',available:true,duration:75000,height:1080,
+      cover:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
+    loadMedia({...j,lookup:'stale',id:'old',title:'Old'})
+    const el=id=>document.getElementById(id)
+    if (el('summary').hidden || el('cover').hidden || el('title').textContent!=='Testi') return
+    if (el('length').textContent!=='1:15' || !el('byline').textContent.includes('1080p')) return
+    if (!el('jobs').hidden || el('status').className!=='good') return
+    el('reset').click()
+    if (el('info').hidden && count===2) document.title='PASS'
+  }
+}
+window.addEventListener('load',()=>{
+  window.receive('https://vimeo.com/33951933')
+  const source=document.getElementById('source')
+  source.value='https://www.bilibili.com/zh-Hans/video/BV1vL411G7N7/'
+  source.oninput()
+})
+""")
+            result=subprocess.run(["google-chrome","--headless","--disable-gpu",
+                "--user-data-dir="+work+"/profile","--window-size=390,850","--virtual-time-budget=2000",
+                "--dump-dom",index.as_uri()],capture_output=True,timeout=35)
+            self.assertIn(b"<title>PASS</title>",result.stdout,result.stderr[-700:])

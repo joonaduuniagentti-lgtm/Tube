@@ -2,7 +2,7 @@
 let port, running
 let jobs = []
 let pending = chrome.storage.local.get('jobs').then(({jobs: saved}) => {
-  jobs = saved || []
+  jobs = (saved || []).filter(j=>!j.lookup)
   for (const j of jobs) {
     if (['running','queue','pausing'].includes(j.state)) Object.assign(j,{state:'paused', detail:'Keskeytyi. Voit jatkaa.'})
   }
@@ -17,7 +17,7 @@ const live = j => ['running','queue','paused','pausing'].includes(j.state)
 async function save() {
   let n = 0
   jobs = jobs.filter(j=>live(j) || ++n<=30)
-  const count = jobs.filter(j=>live(j)&&j.state!=='paused').length
+  const count = jobs.filter(j=>!j.lookup && live(j)&&j.state!=='paused').length
   await chrome.action.setBadgeText({text:count ? String(count) : ''})
   await chrome.storage.local.set({jobs})
 }
@@ -30,6 +30,7 @@ function pump() {
   const channel = port = chrome.runtime.connectNative('fi.tube.app')
   const finish = (state,detail) => {
     if (state==='done') delete job.link
+    if (job.lookup && state!=='error') jobs=jobs.filter(j=>j!==job)
     Object.assign(job,{state,detail})
     running = port = null
     channel.disconnect()
@@ -63,6 +64,11 @@ chrome.runtime.onMessage.addListener(({action,value},sender,respond)=>{
     return true
   }
   serial(async()=>{
+    if (action==='drop' || (action==='submit' && value?.[0]?.lookup)) {
+      const match=j=>j?.lookup && (action==='submit' || j.lookup===value)
+      if (match(running)) port.postMessage({cancel:true})
+      jobs=jobs.filter(j=>!match(j))
+    }
     if (action === 'submit') {
       if (!Array.isArray(value) || !value.length || value.length>16) throw Error('Tarkista välit.')
       for (const spec of value) jobs.unshift({...spec,id:crypto.randomUUID(),state:'queue',detail:'Jonossa'})

@@ -97,3 +97,14 @@ test('services',()=>{
   for(const bad of ['vimeo.com.evil.test/1','x.com@evil.example/a.mp4','localhost/a.mp4','127.0.0.1/a.mp4','[::1]/a.mp4','example.org/index.html'])
     assert.throws(()=>parse('https://'+bad))
 })
+
+test('localized links',()=>{
+  const base='https://www.bilibili.com/video/BV1vL411G7N7?p=2&t=31'
+  const first=parse(base)
+  assert.equal(first.start,31000)
+  for(const locale of ['zh-Hans','zh-Hant','en','ja-JP']) {
+    assert.deepEqual(parse(base.replace('/video/','/'+locale+'/video/').replace('?','/?')),first)
+  }
+  assert.equal(parse('https://m.bilibili.com/zh-Hans/video/av12345/').link,'https://www.bilibili.com/video/av12345')
+  assert.equal(parse('https://vimeo.com/zh-Hans/video/av12345/').link,'https://vimeo.com/zh-Hans/video/av12345/')
+})
