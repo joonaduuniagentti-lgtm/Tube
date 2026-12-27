@@ -95,7 +95,7 @@ class Main : Activity() {
     }
 
     inner class Bridge {
-        @JavascriptInterface fun peek() = Jobs.preview
+        @JavascriptInterface fun peek(id: String) = if (Jobs.previewId == id) "" else Jobs.preview
         @JavascriptInterface fun version() = BuildConfig.VERSION_NAME
         @JavascriptInterface fun checkVersion() {
             Thread {
@@ -178,6 +178,7 @@ object Jobs {
     private val rows = mutableListOf<JSONObject>()
     private val active = setOf("queue","running","paused","pausing")
     @Volatile var preview = ""
+    @Volatile var previewId = ""
     private lateinit var root: File
     private var pipe: Pair<String,java.lang.Process>? = null
 

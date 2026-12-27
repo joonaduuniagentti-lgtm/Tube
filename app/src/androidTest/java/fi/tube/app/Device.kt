@@ -28,27 +28,49 @@ class Device {
             }
         }
         check(ready.await(10,TimeUnit.SECONDS)) { "UI" }
+        if (test.targetContext.assets.list("")!!.contains("fixture")) {
+            for (fmt in listOf("mp4","gif","jpg")) {
+                val parts = if (fmt=="mp4") ""","pieces":[{"start":500,"end":2500},{"start":3000,"end":4000}]""" else ""
+                screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"$fmt","exact":true,"quality":360,"start":500,"end":2500$parts}]""")
+                await(screen,fmt,false)
+            }
+        }
         screen.Bridge().submit("""[{"key":"$key","format":"mp4","mute":true,"quality":360,"start":15000,"end":18500}]""")
+        await(screen,"mp4",true)
+    }
+
+    private fun await(screen: Main, fmt: String, remote: Boolean) {
         repeat(150) {
             Thread.sleep(1000)
             val row = JSONArray(Jobs.list()).optJSONObject(0) ?: return@repeat
+            if (row.optString("format") != fmt) return@repeat
             val state = row.optString("state")
             if (state=="error") {
                 val reason = row.optString("detail").replace(Regex("https?://\\S+"),"…").take(150)
-                Log.i("DeviceCheck","remote "+reason)
-                check(listOf("403","vahvistusta","laatu","yhteys","429","pyyntöjä","video","saatavilla","[youtube]").any { reason.contains(it,true) }) { reason }
-                return
+                Log.i("DeviceCheck","$remote $fmt "+reason)
+                check(remote && listOf("403","vahvistusta","429","pyyntöjä").any { reason.contains(it,true) }) { reason }
+                org.junit.Assume.assumeTrue("Remote access unavailable",false)
             }
             if (state=="done") {
                 val uri = checkNotNull(Jobs.uri(row.getString("id")))
-                val reader = android.media.MediaMetadataRetriever()
                 try {
-                    reader.setDataSource(screen,uri)
-                    checkNotNull(reader.getFrameAtTime())
-                    Log.i("DeviceCheck","decoded")
+                    if (fmt=="mp4") {
+                        val reader = android.media.MediaMetadataRetriever()
+                        try {
+                            reader.setDataSource(screen,uri)
+                            checkNotNull(reader.getFrameAtTime())
+                            val ms = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                            if (!remote) check(ms in 2750..3250) { "duration $ms" }
+                            Log.i("DeviceCheck","$remote $fmt decoded $ms")
+                        } finally { reader.release() }
+                    } else {
+                        val image = screen.contentResolver.openInputStream(uri).use { android.graphics.BitmapFactory.decodeStream(it) }
+                        checkNotNull(image)
+                        Log.i("DeviceCheck","$remote $fmt decoded " + image.width)
+                    }
                 } finally {
-                    reader.release()
                     screen.contentResolver.delete(uri,null,null)
+                    Jobs.clear()
                 }
                 return
             }

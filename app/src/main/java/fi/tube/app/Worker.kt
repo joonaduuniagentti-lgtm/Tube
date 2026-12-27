@@ -122,6 +122,7 @@ class Worker : Service() {
             }
             if (reply.has("preview")) {
                 Jobs.preview = reply.getJSONObject("preview").put("id",id).put("key",j.getString("key")).toString()
+                Jobs.previewId = id
                 Jobs.set(id,"done","Valmis",100)
                 return
             }

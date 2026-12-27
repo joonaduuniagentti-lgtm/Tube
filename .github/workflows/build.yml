@@ -43,12 +43,21 @@ jobs:
           gradle-version: '8.13'
       - run: |
           sudo chmod 666 /dev/kvm
+          which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
+          mkdir -p "$RUNNER_TEMP/samples" app/src/debug/assets
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -t 6 -c:v libx264 -g 12 -movflags +faststart "$RUNNER_TEMP/samples/sample.mp4"
+          touch app/src/debug/assets/fixture
+          cat desktop/host.py | sed '/^if __name__/,$d' > app/src/debug/assets/host.py
+          cat tests/fixture.py >> app/src/debug/assets/host.py
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory "$RUNNER_TEMP/samples" > "$RUNNER_TEMP/http.log" 2>&1 &
           gradle -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           arch: x86_64
-          script: gradle -PtargetAbi=x86_64 :app:connectedDebugAndroidTest
+          script: |
+            adb reverse tcp:8123 tcp:8123
+            gradle -PtargetAbi=x86_64 :app:connectedDebugAndroidTest
       - if: always()
         run: grep -hr -e 'DeviceCheck' -e 'AssertionError' -e 'IllegalStateException' app/build/outputs/androidTest-results | tail -15
   build:

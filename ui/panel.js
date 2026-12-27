@@ -112,7 +112,7 @@ function selectRow(row) {
 
 const warning = message => { $('error').textContent = message || '' }
 const guard = fn => async () => {
-  try { warning(); await fn() } catch (e) { warning(e.message) }
+  try { warning(); await fn() } catch (e) { if ($('settings').open) $('settings').close(); warning(e.message) }
 }
 function settings(save) {
   try {
@@ -214,7 +214,7 @@ window.receive = function(text) {
   $('rows').replaceChildren()
   activeKey = ''
   warning()
-  mode(false)
+  clipping=false
   try {
     const v = parse(text)
     activeKey = v.key
@@ -226,7 +226,7 @@ window.receive = function(text) {
       add(time(v.start),v.end < 0 ? '' : time(v.end))
       mode(true)
     } else refresh()
-  } catch(e) { warning(e.message) }
+  } catch(e) { refresh(); warning(e.message) }
 }
 async function send(action, value) {
   if (!mobile) {
@@ -354,7 +354,8 @@ if (mobile) {
   const poll = () => {
     if (document.hidden) return
     display(JSON.parse(Tube.list()))
-    if (Tube.peek && Tube.peek()) loadMedia(JSON.parse(Tube.peek()))
+    const latest=Tube.peek?.(previewId || '')
+    if (latest) loadMedia(JSON.parse(latest))
     if (Tube.folder) folder(Tube.folder())
   }
   poll()
@@ -363,10 +364,11 @@ if (mobile) {
   document.body.classList.add('popup')
   $('tab').hidden = false
   $('tab').onclick = guard(async()=>{ receive((await tabInfo()).url); remember() })
-  Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.session.get('draft')]).then(([[tab],{draft}])=>{
+  Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.session.get(['draft','preview'])]).then(([[tab],{draft,preview}])=>{
     try {
       const current = parse(tab.url)
       receive(tab.url)
+      loadMedia(preview)
       if (draft && draft.key === current.key) {
         $('rows').replaceChildren()
         draft.rows.forEach(pair=>add(...pair))
@@ -375,7 +377,6 @@ if (mobile) {
     } catch {}
   })
   chrome.storage.local.get(['jobs','destination']).then(({jobs,destination})=>{ display(jobs || []); folder(destination) })
-  chrome.storage.session.get('preview').then(({preview})=>loadMedia(preview))
   chrome.storage.onChanged.addListener(changes=>{
     if (changes.jobs) display(changes.jobs.newValue || [])
     if (changes.preview) loadMedia(changes.preview.newValue)
