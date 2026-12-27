@@ -124,6 +124,7 @@ class Interrupted(Exception):
 
 def diagnosis(raw):
     for tests, explanation in [
+        (("failed to extract any player response","unable to extract initial player"), "Palvelu ei antanut soittimen tietoja. Päivitä moottori ja tarkista verkkoyhteys."),
         (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista moottorin päivitys."),
         (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
         (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),

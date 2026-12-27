@@ -10,11 +10,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 class Device {
-    @Test fun check() {
+    @Test fun local() {
+        runCheck(false)
+    }
+
+    @Test fun remote() {
+        runCheck(true)
+    }
+
+    private fun runCheck(online: Boolean) {
         val test = InstrumentationRegistry.getInstrumentation()
         val key = "YE7VzlLtp-4"
         val screen = test.startActivitySync(Intent(test.targetContext,Main::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             action = Intent.ACTION_SEND
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, "https://youtu.be/$key?t=15")
@@ -28,13 +36,18 @@ class Device {
             }
         }
         check(ready.await(10,TimeUnit.SECONDS)) { "UI" }
-        if (test.targetContext.assets.list("")!!.contains("fixture")) {
+        Jobs.clear()
+        if (!online) {
+            org.junit.Assume.assumeTrue(test.targetContext.assets.list("")!!.contains("fixture"))
             for (fmt in listOf("mp4","gif","jpg")) {
                 val parts = if (fmt=="mp4") ""","pieces":[{"start":500,"end":2500},{"start":3000,"end":4000}]""" else ""
                 screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"$fmt","exact":true,"quality":360,"start":500,"end":2500$parts}]""")
                 await(screen,fmt,false)
             }
+            return
         }
+        screen.Bridge().submit("""[{"format":"update"}]""")
+        await(screen,"update",true)
         screen.Bridge().submit("""[{"key":"$key","format":"mp4","mute":true,"quality":360,"start":15000,"end":18500}]""")
         await(screen,"mp4",true)
     }
@@ -48,10 +61,14 @@ class Device {
             if (state=="error") {
                 val reason = row.optString("detail").replace(Regex("https?://\\S+"),"…").take(150)
                 Log.i("DeviceCheck","$remote $fmt "+reason)
-                check(remote && listOf("403","vahvistusta","429","pyyntöjä").any { reason.contains(it,true) }) { reason }
-                org.junit.Assume.assumeTrue("Remote access unavailable",false)
+                error(reason)
             }
             if (state=="done") {
+                if (fmt=="update") {
+                    Log.i("DeviceCheck",row.optString("detail"))
+                    Jobs.clear()
+                    return
+                }
                 val uri = checkNotNull(Jobs.uri(row.getString("id")))
                 try {
                     if (fmt=="mp4") {
