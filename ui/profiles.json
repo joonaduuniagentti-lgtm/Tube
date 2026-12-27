@@ -1,0 +1,70 @@
+{
+ "base": [
+  "--ignore-config",
+  "--no-playlist",
+  "--no-simulate",
+  "--newline",
+  "--no-colors",
+  "--no-mtime",
+  "--socket-timeout",
+  "25",
+  "--retries",
+  "4",
+  "--fragment-retries",
+  "5",
+  "--abort-on-unavailable-fragments",
+  "-N",
+  "3",
+  "--windows-filenames"
+ ],
+ "mp4": [
+  "-f",
+  "bv[ext=mp4][height<=@]+ba[ext=m4a]/b[ext=mp4][height<=@]",
+  "--merge-output-format",
+  "mp4"
+ ],
+ "avc": [
+  "-f",
+  "bv[ext=mp4][vcodec^=avc][height<=@]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc][height<=@]",
+  "--merge-output-format",
+  "mp4"
+ ],
+ "mkv": [
+  "-f",
+  "bv[height<=@]+ba/b[height<=@]",
+  "--merge-output-format",
+  "mkv",
+  "--remux-video",
+  "mkv"
+ ],
+ "mp3": [
+  "-f",
+  "ba/b",
+  "-x",
+  "--audio-format",
+  "mp3",
+  "--audio-quality",
+  "0"
+ ],
+ "m4a": [
+  "-f",
+  "ba[ext=m4a]/ba/b",
+  "-x",
+  "--audio-format",
+  "m4a"
+ ],
+ "opus": [
+  "-f",
+  "ba[acodec=opus]/ba/b",
+  "-x",
+  "--audio-format",
+  "opus"
+ ],
+ "subs": [
+  "--write-subs",
+  "--write-auto-subs",
+  "--embed-subs",
+  "--sub-langs",
+  "fi,en"
+ ]
+}

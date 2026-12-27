@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="fi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Tube</title>
+<link rel="stylesheet" href="style.css">
+<script src="core.js" defer></script>
+<script src="panel.js" defer></script>
+</head>
+<body>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube</h1>
+<button id="update" hidden>Päivitä moottori</button><button id="tab" hidden>Nykyinen sivu</button></header>
+<main>
+<label for="source">Linkki</label>
+<div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa linkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
+<div class="modes"><button id="full" aria-pressed="true">Koko video</button><button id="clip" aria-pressed="false">Rajaa aika</button></div>
+<section id="cuts" hidden>
+<div class="pair"><span>Alku</span><span>Loppu</span></div>
+<div id="rows"></div>
+<button id="add">＋ Lisää väli</button>
+<label class="option"><input id="exact" type="checkbox" checked>Tarkka leikkaus</label>
+<small id="hint"></small>
+</section>
+<div class="pair">
+<label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option></select></label>
+<label id="limit">Enimmäislaatu<select id="quality"><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
+</div>
+<details id="more"><summary>Lisävalinnat</summary>
+<label class="option"><input type="checkbox" id="meta" checked>Liitä metatiedot ja luvut</label>
+<label class="option" id="captions"><input type="checkbox" id="subs">Upota tekstitykset · FI / EN</label>
+</details>
+<div id="error" role="alert"></div>
+<button id="go"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="action">Lataa</span></button>
+<small id="folder">Lataukset / Tube</small>
+</main>
+<section id="jobs" hidden><div class="bar"><h2>Jono ja historia</h2><button id="clear">Tyhjennä historia</button></div><div id="list"></div></section>
+<template id="row"><div class="cut">
+<div class="pair"><input aria-label="Alku" placeholder="0:00" maxlength="13" autocomplete="off"><input aria-label="Loppu" placeholder="Loppuun" maxlength="13" autocomplete="off"></div>
+<div class="bar"><button class="point">Alku nyt</button><button class="point">Loppu nyt</button><small></small><button class="remove">Poista</button></div>
+</div></template>
+</body></html>
