@@ -50,11 +50,39 @@ def report(state, detail, percent=-1, **extra):
     sys.stdout.buffer.flush()
 
 
+DOMAINS = ("bilibili.com","bilibili.tv","b23.tv","bili2233.cn","vimeo.com","dailymotion.com",
+           "dai.ly","twitch.tv","instagram.com","instagr.am","tiktok.com","facebook.com",
+           "fb.watch","fb.com","x.com","twitter.com","reddit.com","redd.it")
+
+
+def address(job,resolve=False):
+    key = job["key"]
+    link = job.get("link")
+    if not link and re.fullmatch(r"[a-zA-Z0-9_-]{11}",key):
+        return "https://www.youtube.com/watch?v="+key
+    if not link or not re.fullmatch(r"net_[a-z0-9]{1,7}_[a-z0-9]{1,7}",key):
+        raise ValueError("Tarkista linkki.")
+    url = urllib.parse.urlsplit(link)
+    host = url.hostname or ""
+    if (len(link)>4096 or re.search(r"[\s\\\x00-\x1f]",link) or url.scheme!="https" or url.username is not None
+            or url.port not in (None,443) or not re.fullmatch(r"[a-z0-9.-]+\.[a-z][a-z0-9-]+",host)
+            or host.endswith((".local",".internal",".lan",".localhost")) or url.path in ("","/")):
+        raise ValueError("Tarkista verkko-osoite.")
+    if not any(host==d or host.endswith("."+d) for d in DOMAINS):
+        if not re.search(r"\.(mp4|mov|m4v|webm|mkv|avi|ts|m3u8|mpd|ogv|flv|3gp)$",url.path,re.I):
+            raise ValueError("Linkin tyyppiä ei tueta.")
+        if resolve:
+            import socket,ipaddress
+            ips = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+            if not ips or any(not ipaddress.ip_address(row[4][0]).is_global for row in ips):
+                raise ValueError("Valitse julkinen videotiedosto.")
+    return link
+
+
 def arguments(job, folder):
     key, fmt, quality = job["key"], job["format"], job["quality"]
     start, end = job["start"], job["end"]
-    if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", key):
-        raise ValueError("Tarkista linkki.")
+    link = address(job)
     if fmt not in ("mp4", "mkv", "mp3", "m4a", "opus", "gif", "jpg", "preview") or quality not in (360, 480, 720, 1080, 1440, 2160, 4320):
         raise ValueError("Tarkista asetukset.")
     if not (type(start) is int and type(end) is int and 0 <= start < 360000000 and
@@ -70,6 +98,12 @@ def arguments(job, folder):
         if fmt == "preview":
             quality = 360
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
+    if job.get("link"):
+        args += ["--playlist-items","1"]
+        if profile in ("mp4","mkv","silent"):
+            i = args.index("-f")+1
+            q = f"[height<=?{quality}]"
+            args[i] = f"bv{q}+ba/b{q}/bv*{q}" if profile!="silent" else f"bv{q}/bv*{q}"
     if profile in ("mp4","mkv","silent"):
         args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
     if fmt in ("mp4","mkv"):
@@ -84,12 +118,20 @@ def arguments(job, folder):
         elif codec!="source":
             name = "av01" if codec=="av1" else "hevc"
             args[args.index("-S")+1] = "height,width,vcodec:"+name+",quality,fps,br"
+    caps = job.get("caps") or {}
+    if fmt in ("mp4","mkv") and codec=="source" and job.get("policy","auto")=="auto" and caps:
+        for name,tag in (("h264","avc"),("av1","av01"),("vp9","vp9"),("hevc","hevc")):
+            if caps.get(name+"30",0)>=quality:
+                args[args.index("-S")+1] = "height,width,+codec:"+tag+":m4a,quality,fps,br"
+                break
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
         stamp = f" [{start}-{end if end != -1 else ''}]"
         args += ["--download-sections", f"*{start/1000}-{until}"]
-        if exact:
+        if job.get("window"):
+            args += ["--downloader-args","ffmpeg_o:-copyts -start_at_zero -avoid_negative_ts disabled -use_editlist 1 -f mp4"]
+        elif exact:
             args.append("--force-keyframes-at-cuts")
             if profile in ("mp4","mkv","silent"):
                 mux = "matroska" if fmt=="mkv" else "mp4"
@@ -101,7 +143,7 @@ def arguments(job, folder):
         if job.get("subs") and fmt in ("mp4", "mkv"):
             args += PROFILES["subs"]
     template = str(folder).replace("%", "%%") + os.sep + "%(title).65B [%(id)s]" + stamp + ".%(ext)s"
-    return args + ["--encoding", "utf-8", "-o", template, "https://www.youtube.com/watch?v=" + key]
+    return args + ["--encoding", "utf-8", "-o", template, link]
 
 
 def publish(file, out):
@@ -148,6 +190,9 @@ class Interrupted(Exception):
 def diagnosis(raw):
     for tests, explanation in [
         (("failed to extract any player response","unable to extract initial player"), "Palvelu ei antanut soittimen tietoja. Päivitä moottori ja tarkista verkkoyhteys."),
+        (("drm protected","drm-protected"),"Suojattua videota ei voi tallentaa."),
+        (("login required","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
+        (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
         (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista moottorin päivitys."),
         (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
         (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
@@ -316,6 +361,7 @@ def execute(job, tools, out, control, work):
 
     def finish(source,target,repair=False):
         result = media.finish(source,target,mode,ff,command,report,repair,
+            mute=not repair and job.get("mute",False),caps=job.get("caps"),
             codec=job.get("codec","source"),hardware=job.get("hardware",True),
             accelerate=accelerate if MOBILE else None,stats=job)
         return result
@@ -356,14 +402,15 @@ def execute(job, tools, out, control, work):
     pieces = job.get("pieces") or [dict(start=job["start"], end=job["end"])]
     if not 1 <= len(pieces) <= 16 or len(pieces)>1 and fmt not in ("mp4","mkv","mp3","m4a","opus"):
         raise ValueError("Tarkista rajaukset.")
+    address(job,True)
     arguments(job,work)
     if fmt == "preview":
         report("running","Haetaan aikajanaa…")
-        info = command(base+["--ignore-config","--no-playlist","--skip-download","--dump-single-json",
+        info = command(base+["--ignore-config","--no-playlist","--playlist-items","1","--skip-download","--dump-single-json",
             "--ignore-no-formats-error","--socket-timeout","15","--retries","2",
             arguments(job,work)[-1]],True)
         data = inspect_video(info,job["start"])
-        if job.get("play"):
+        if job.get("play") or job.get("link") and not data["duration"]:
             start = job["start"]
             end = min(start+6000,data["duration"] or start+6000)
             if end<=start:
@@ -397,13 +444,6 @@ def execute(job, tools, out, control, work):
     if smart:
         if job.get("codec","source")!="source":
             raise ValueError("Valitse alkuperäinen koodekki älyleikkaukseen.")
-        folder = work/"source"
-        folder.mkdir(exist_ok=True)
-        report("running","Haetaan koko lähde älyleikkausta varten…")
-        command(base+arguments(dict(job,start=0,end=-1,meta=False,subs=False),folder))
-        original = next(folder.glob("*."+fmt),None)
-        if original is None:
-            raise RuntimeError("Videota ei saatu.")
         job["copied"] = 0
     files = []
     for i, piece in enumerate(pieces):
@@ -423,9 +463,29 @@ def execute(job, tools, out, control, work):
         if smart:
             stem = "part" if len(pieces)>1 else job["key"]+f" [{a}-{b if b>=0 else ''}]"
             cutfile = sub/(stem+"."+fmt)
-            job["copied"] += media.cut(ff,original,cutfile,a,b,command,report)
-            files.append(cutfile)
-            continue
+            folder = sub/"window"
+            folder.mkdir(exist_ok=True)
+            left,right = max(0,a-4000), -1 if b<0 else b+4000
+            spec = dict(job,format="mp4",start=left,end=right,exact=False,meta=False,subs=False,window=True)
+            window = arguments(spec,folder)
+            window[window.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"range.%(ext)s"
+            report("running","Haetaan leikkeen ympäriltä enintään 4 s lisäaikaa…")
+            try:
+                for old in folder.iterdir():
+                    if old.is_file():
+                        old.unlink()
+                command(base+window)
+                path = folder/"range.mp4"
+                if not path.is_file():
+                    raise RuntimeError("Ajallista hakua ei tueta.")
+                file,offset = media.normalize(ff,path,folder/"local.mp4",command,left,a,b,job.get("mute"))
+                job["copied"] += media.cut(ff,file,cutfile,a-offset,-1 if b<0 else b-offset,command,report)
+                files.append(cutfile)
+                continue
+            except RuntimeError as err:
+                if any(k in str(err) for k in ("kirjautum","esti pyynnön","Tila loppui","rajoittaa","Suojattua")):
+                    raise
+                report("running","Yritetään tarkkaa rajausta suoraan valitulta väliltä…")
         ready = sub/"ready"
         if not ready.exists():
             for previous in sub.iterdir():

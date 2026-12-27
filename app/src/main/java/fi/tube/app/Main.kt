@@ -103,6 +103,7 @@ class Main : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface fun capabilities() = Codec.profile
         @JavascriptInterface fun peek(id: String) = if (Jobs.previewId == id) "" else Jobs.preview
         @JavascriptInterface fun version() = BuildConfig.VERSION_NAME
         @JavascriptInterface fun checkVersion() {
@@ -188,7 +189,11 @@ fun validate(j: JSONObject) {
         require(Uri.parse(j.getString("input")).scheme=="content")
         return
     }
-    require(j.getString("key").matches(Regex("[a-zA-Z0-9_-]{11}")))
+    if (j.has("link")) {
+        val link = j.getString("link")
+        require(link.length<=4096 && Uri.parse(link).scheme=="https")
+        require(j.getString("key").matches(Regex("net_[a-z0-9]{1,7}_[a-z0-9]{1,7}")))
+    } else require(j.getString("key").matches(Regex("[a-zA-Z0-9_-]{11}")))
     require(j.getString("format") in listOf("mp4","mkv","mp3","m4a","opus","gif","jpg","preview"))
     require(j.getInt("quality") in listOf(4320,2160,1440,1080,720,480,360))
     val start = j.getLong("start")
@@ -232,6 +237,7 @@ object Jobs {
         if (!live(id) && !(row(id)?.optString("state") == "pausing" && state == "paused")) return false
         row(id)!!.put("state",state).put("detail",detail).put("percent",percent).put("uri",uri?.toString())
         if (state !in active) row(id)?.remove("input")
+        if (state=="done") row(id)?.remove("link")
         if (state != "running") save()
         return true
     }

@@ -68,3 +68,32 @@ test('queue',async()=>{
   await send('resume',rows[0].id)
   assert.equal(channels[4].sent.key,'E')
 })
+
+test('services',()=>{
+  const examples={
+    Bilibili:['b23.tv/xyz','www.bilibili.com/video/BV1bK411W797?p=2','www.bilibili.tv/en/video/4242'],
+    Vimeo:['vimeo.com/1234/567a','player.vimeo.com/video/1234?h=ab'],
+    Dailymotion:['dai.ly/abcd','www.dailymotion.com/video/abcd'],
+    Twitch:['www.twitch.tv/videos/123','clips.twitch.tv/ShortTitle'],
+    Instagram:['instagram.com/reel/xyz/','www.instagram.com/p/abc/'],
+    TikTok:['vm.tiktok.com/xyz/','www.tiktok.com/@example/video/123'],
+    Facebook:['fb.watch/abc/','www.facebook.com/watch/?v=123'],
+    X:['twitter.com/name/status/123?t=abc','x.com/name/status/123'],
+    Reddit:['v.redd.it/xyz','www.reddit.com/r/example/comments/123'],
+    Video:['cdn.example.org/path/test.MP4?token=abc%2Fdef','example.org/test.m3u8','example.org/test.webm']
+  }
+  const seen=new Set()
+  for (const [site,items] of Object.entries(examples)) for (const item of items) {
+    const link='https://'+item
+    const data=parse('Jaa '+link+' nyt')
+    assert.equal(data.site,site)
+    assert.equal(data.link,link)
+    assert.match(data.key,/^net_[a-z0-9]{1,7}_[a-z0-9]{1,7}$/)
+    assert.ok(!seen.has(data.key))
+    seen.add(data.key)
+  }
+  assert.equal(parse('https://www.twitch.tv/videos/123?t=1h2m3s').start,3723000)
+  assert.equal(parse('https://vimeo.com/123#t=34s').start,34000)
+  for(const bad of ['vimeo.com.evil.test/1','x.com@evil.example/a.mp4','localhost/a.mp4','127.0.0.1/a.mp4','[::1]/a.mp4','example.org/index.html'])
+    assert.throws(()=>parse('https://'+bad))
+})

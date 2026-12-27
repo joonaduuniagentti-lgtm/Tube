@@ -22,24 +22,48 @@
     if (end !== -1 && end <= start) throw Error('Lopun pitää olla alkua myöhemmin.')
     return {start,end}
   }
+  const sites = [
+    ['Bilibili','bilibili.com','bilibili.tv','b23.tv','bili2233.cn'],
+    ['Vimeo','vimeo.com'],['Dailymotion','dailymotion.com','dai.ly'],
+    ['Twitch','twitch.tv'],['Instagram','instagram.com','instagr.am'],
+    ['TikTok','tiktok.com'],['Facebook','facebook.com','fb.watch','fb.com'],
+    ['X','x.com','twitter.com'],['Reddit','reddit.com','redd.it']
+  ]
   function parse(text) {
-    const match = text.match(/https?:\/\/[^\s<>"']+/i)
+    const match = text.match(/https?:\/\/[^\s<>"'\\]+/i)
     if (!match) throw Error('Lisää linkki.')
-    const url = new URL(match[0].replace(/[.,;!)]+$/,''))
+    const url = new URL(match[0].replace(/[.,;!)。，】]+$/,''))
     const host = url.hostname.replace(/^(www|m|music)\./, '')
+    if (url.username || url.password || url.port || url.href.length>4096 || !host.includes('.') ||
+        /(?:^|\.)(?:localhost|local|internal|lan|\d+)$/.test(host)) throw Error('Tarkista verkko-osoite.')
     const parts = url.pathname.split('/')
+    const p = url.searchParams
+    const hash = new URLSearchParams(url.hash.slice(1))
     let key
     if (host === 'youtu.be') key = parts[1]
-    if (host === 'youtube.com') {
-      if (parts[1] === 'watch') key = url.searchParams.get('v')
+    if (host === 'youtube.com' || host==='youtube-nocookie.com') {
+      if (parts[1] === 'watch') key = p.get('v')
       if (['shorts','live','embed'].includes(parts[1])) key = parts[2]
     }
-    if (!/^[\w-]{11}$/.test(key || '')) throw Error('Tarkista videolinkki.')
-    const p = url.searchParams
-    let t = p.get('t') || p.get('start') || new URLSearchParams(url.hash.slice(1)).get('t') || '0'
+    const yt=/^[\w-]{11}$/.test(key||'')
+    const site=sites.find(([, ...domains])=>domains.some(d=>host===d || host.endsWith('.'+d)))
+    const file=/\.(mp4|mov|m4v|webm|mkv|avi|ts|m3u8|mpd|ogv|flv|3gp)$/i.test(url.pathname)
+    if (!yt && ((!site && !file) || url.pathname==='/' || url.protocol!=='https:'))
+      throw Error('Liitä tuettu videolinkki tai suora HTTPS-videotiedosto.')
+    let t = (yt || ['Twitch','Bilibili','Vimeo','Facebook'].includes(site?.[0]) ? p.get('t') || p.get('start') : null)
+      || hash.get('t') || '0'
     const fields = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/)
     if (fields) t = String((+fields[1]||0)*3600+(+fields[2]||0)*60+(+fields[3]||0))
-    return {key,...range(t,p.get('end') || '')}
+    if (yt) return {key,...range(t,p.get('end') || '')}
+    if (!/^[\d:.]+$/.test(t)) t='0'
+    const link=url.href
+    let x=2166136261, y=5381
+    for (const c of link) {
+      x=Math.imul(x^c.charCodeAt(0),16777619)
+      y=Math.imul(y,33)^c.charCodeAt(0)
+    }
+    key='net_'+(x>>>0).toString(36)+'_'+(y>>>0).toString(36)
+    return {key,link,site:site?.[0]||'Video',...range(t,'')}
   }
   root.Core = {ms,time,range,parse}
 })(globalThis)

@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id)
 const mobile = !!window.Tube
 const {range,parse,time} = Core
-const fields = ["format","quality","policy","smart","codec","hardware","exact","meta","subs","merge","mute","width","fps"]
+const fields = ["format","quality","policy","smart","codec","hardware","adapt","exact","meta","subs","merge","mute","width","fps"]
 const cuts = () => [...$('rows').children]
 let clipping = false
 let lastList = ''
@@ -164,6 +164,7 @@ function loadMedia(data) {
 }
 function resetMedia() {
   clearFilm()
+  $('origin').textContent=''
   $('studio').hidden=true
   $('title').textContent=''
   $('seek').max=359999999
@@ -185,6 +186,33 @@ function settings(save) {
       else if (localStorage.getItem(id) !== null) field[key] = JSON.parse(localStorage.getItem(id))
     }
   } catch {}
+}
+let caps={}
+const names={h264:'H.264',hevc:'HEVC',vp9:'VP9',av1:'AV1'}
+async function capabilities() {
+  if (mobile) caps=JSON.parse(Tube.capabilities?.()||'{}')
+  else if (navigator.mediaCapabilities?.decodingInfo) {
+    const codecs={h264:'avc1.640028',hevc:'hvc1.1.6.L123.B0',vp9:'vp09.00.41.08',av1:'av01.0.08M.08'}
+    await Promise.all(Object.entries(codecs).map(async ([name,codec])=>{
+      for (const framerate of [30,60]) {
+        for (const height of [4320,2160,1440,1080,720,480,360]) {
+          const contentType=(name==='vp9'?'video/webm':'video/mp4')+'; codecs="'+codec+'"'
+          const video={contentType,height,width:Math.ceil(height*8/9)*2,framerate,bitrate:height*height*5}
+          const result=await navigator.mediaCapabilities.decodingInfo({type:'file',video}).catch(()=>null)
+          if (result?.supported && result.smooth && result.powerEfficient) {
+            caps[name+framerate]=height
+            break
+          }
+        }
+      }
+    }))
+  }
+  const size=n=>n?n+'p':'–'
+  $('device').textContent=Object.keys(caps).length ?
+    (mobile?'Laitteistotuki · toisto / pakkaus, 30 kuvaa/s':'Arvio energiatehokkaasta toistosta, 30 kuvaa/s')+
+    '\n'+Object.entries(names).map(([k,v])=>v+'  '+size(caps[k+'30'])+(mobile?' / '+size(caps[k+'Enc30']):'')).join('\n')
+    : 'Tukitietoja ei saatu. Käytetään tavallista valintaa.'
+  refresh()
 }
 function refresh() {
   const video = ['mp4','mkv'].includes(format())
@@ -210,6 +238,10 @@ function refresh() {
   const compatible=$('policy').value==='compatible'
   $('codecLine').hidden=compatible
   const codec=compatible ? 'source' : $('codec').value
+  $('adaptLine').hidden=$('policy').value!=='auto' || codec!=='source'
+  const supported=Object.entries(names).filter(([id])=>caps[id+'30']>=Number($('quality').value)).map(([,name])=>name)
+  $('adaptHint').textContent=$('adaptLine').hidden || !$('adapt').checked ? '' :
+    supported.length?'Toistotuki tällä tarkkuudella · '+supported.join(', '):'Tarkkuus säilyy, vaikka laitetuki puuttuisi.'
   $('smartLine').hidden=!video || !exact || codec!=='source'
   const smart=!$('smartLine').hidden && $('smart').checked
   $('codecHint').textContent=codec==='hdr' ? 'Vaatii HDR-lähteen. Käytä koko videota tai nopeaa rajausta.' :
@@ -226,7 +258,7 @@ function refresh() {
   $('hint').textContent = !$('exact').checked ? 'Nopea tila voi aloittaa hieman ennen valittua kohtaa.'
     : 'Tarkka rajaus voi viedä aikaa.'
   $('action').textContent = !clipping ? 'Lataa' : cuts().length > 1 ? 'Lataa ' + cuts().length + ' leikettä' : 'Lataa leike'
-  if (smart) $('hint').textContent='Älyleikkaus lataa koko lähdevideon. Varaa tilaa myös väliaikaisille tiedostoille.'
+  if (smart) $('hint').textContent='Hakee valitun välin ja enintään 4 s lisäaikaa molemmin puolin. Palvelin voi siirtää enemmän dataa.'
   if (gif) $('hint').textContent='Valitse 0,1–30 sekunnin väli. Yksi GIF jokaista väliä kohti.'
   if (joined()) $('action').textContent='Yhdistä ja lataa'
   if (still) $('action').textContent='Tallenna kuva'
@@ -299,7 +331,8 @@ window.receive = function(text) {
     $('seek').value=v.start
     $('frame').value=time(v.start)
     $('rows').replaceChildren()
-    $('source').value = 'https://youtu.be/'+v.key
+    $('source').value = v.link || 'https://youtu.be/'+v.key
+    $('origin').textContent=v.site||'YouTube'
     if (v.start || v.end !== -1) {
       add(time(v.start),v.end < 0 ? '' : time(v.end))
       mode(true)
@@ -320,7 +353,8 @@ async function send(action, value) {
   if (action === 'open') Tube.open(value)
 }
 function spec(r) {
-  return {key:parse($('source').value).key,format:$('format').value,quality:Number($('quality').value),
+  const {key,link,site}=parse($('source').value)
+  return {key,link,site,caps:!$('adaptLine').hidden && $('adapt').checked?caps:{},format:$('format').value,quality:Number($('quality').value),
     smart:!$('smartLine').hidden && $('smart').checked,hardware:$('hardware').checked,
     codec:$('codecLine').hidden ? 'source' : $('codec').value,policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
     meta:$('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
@@ -347,9 +381,9 @@ function display(rows) {
     article.append(bar,detail)
     const update = job.format === 'update'
     const bounds = job.start || job.end >= 0 ? ' · '+time(job.start)+' – '+(job.end < 0 ? 'loppu' : time(job.end)) : ''
-    label.textContent = update ? 'Moottori' : job.format.toUpperCase()+' · '+job.key+bounds
+    label.textContent = update ? 'Moottori' : job.format.toUpperCase()+' · '+(job.site||job.key)+bounds
     if (job.verify) label.textContent='Yhteystesti'
-    if (job.format==='jpg') label.textContent='JPG · '+job.key+' · '+time(job.start)
+    if (job.format==='jpg') label.textContent='JPG · '+(job.site||job.key)+' · '+time(job.start)
     if (job.pieces) label.textContent=job.format.toUpperCase()+' · '+job.pieces.length+' osaa'
     if (job.format==='preview') label.textContent='Esikatselu'
     if (job.format==='repair') label.textContent=job.policy==='compatible'?'Korjaus · H.264':'Korjaus · indeksi'
@@ -437,6 +471,7 @@ $('clip').onclick = () => { warning(); mode(true); remember() }
 $('clear').onclick = guard(()=>send('clear'))
 for (const id of fields) $(id).onchange = () => { settings(true); refresh() }
 settings(false)
+capabilities().catch(()=>{ $('device').textContent='Tukitietoja ei saatu.' })
 profiles()
 resetMedia()
 refresh()
@@ -480,7 +515,7 @@ function folder(destination) {
 }
 $('inspect').onclick=guard(async()=>{
   const seconds=Number($('seek').value) || 0
-  await send('submit',[{...spec({start:seconds,end:-1}),format:'preview'}])
+  await send('submit',[{...spec({start:seconds,end:-1}),format:'preview',play:!!parse($('source').value).link}])
 })
 $('seek').oninput=()=>jump(Number($('seek').value))
 $('backward').onclick=()=>jump(Number($('seek').value)-1000)

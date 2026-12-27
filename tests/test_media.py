@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,28 @@ from desktop import host
 
 
 class Local(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        path = Path(self.directory)/"sample.mp4"
+        size = path.stat().st_size
+        r = self.headers.get("Range")
+        start = int(r[6:].split("-")[0]) if r else 0
+        self.send_response(206 if r else 200)
+        if r:
+            self.send_header("Content-Range",f"bytes {start}-{size-1}/{size}")
+        self.send_header("Content-Type","video/mp4")
+        self.send_header("Accept-Ranges","bytes")
+        self.send_header("Content-Length",str(size-start))
+        self.end_headers()
+        with path.open("rb") as stream:
+            stream.seek(start)
+            try:
+                while data:=stream.read(8192):
+                    self.wfile.write(data)
+                    self.server.sent += len(data)
+                    time.sleep(.002)
+            except (BrokenPipeError,ConnectionResetError):
+                pass
+
     def log_message(self,*args):
         pass
 
@@ -32,9 +55,10 @@ class Media(unittest.TestCase):
         self.assertTrue(all(tools.values()))
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
-            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=320x240:r=24","-t","6",
-                "-c:v","libx264","-g","12","-movflags","+faststart",str(path/"sample.mp4")],check=True)
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=320x240:r=24","-f","lavfi","-i","anullsrc","-t","45",
+                "-c:v","libx264","-preset","ultrafast","-bf","2","-c:a","aac","-g","48","-movflags","+faststart",str(path/"sample.mp4")],check=True)
             server = ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Local,directory=temp))
+            server.sent=0
             threading.Thread(target=server.serve_forever,daemon=True).start()
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
@@ -46,7 +70,16 @@ class Media(unittest.TestCase):
                 return values
             job = dict(key="Ab_01234-56",quality=720,start=500,end=2500,exact=True)
             with patch.object(host,"arguments",args),patch.object(host,"report"):
-                smart=host.execute(dict(job,format="mp4",smart=True,start=250,end=3250),tools,path/"out",[],path/"smart")
+                spec = dict(job,format="mp4",smart=True,start=19250,end=24250)
+                smart=host.execute(spec,tools,path/"out",[],path/"smart")
+                total=(path/"sample.mp4").stat().st_size
+                print("Transfer",server.sent,total,spec.get("copied"))
+                self.assertLess(server.sent,total*.75)
+                self.assertEqual(spec["copied"],96)
+                def digest(file,n):
+                    return subprocess.check_output(["ffmpeg","-v","error","-i",str(file),"-vf",f"select=eq(n\\,{n})",
+                        "-frames:v","1","-an","-f","hash","-"])
+                self.assertEqual(digest(smart,18),digest(path/"sample.mp4",480))
                 self.assertTrue(smart.stat().st_size>100)
                 preview=host.execute(dict(job,format="preview",play=True),tools,path/"out",[],path/"preview")
                 self.assertEqual(preview["rate"],24)

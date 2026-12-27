@@ -29,6 +29,7 @@ function pump() {
   Object.assign(job,{state:'running',detail:'Valmistellaan…'})
   const channel = port = chrome.runtime.connectNative('fi.tube.app')
   const finish = (state,detail) => {
+    if (state==='done') delete job.link
     Object.assign(job,{state,detail})
     running = port = null
     channel.disconnect()

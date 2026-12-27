@@ -88,16 +88,35 @@ def encoders(codec,hardware,desktop):
         yield "CPU",flags+["-force_key_frames","expr:gte(t,n_forced*1.9)","-pix_fmt","yuv420p"]
 
 
+def adapt(video,caps):
+    size = re.search(r"\b(\d{2,5})x(\d{2,5})\b",video)
+    rate = re.search(r"([\d.]+) fps",video)
+    stream = re.search(r"Video: (av1|hevc|vp9) ",video)
+    if not (caps and size and rate and stream):
+        return False
+    fps = float(rate[1])
+    if fps>60.1 or "10le" in video or "12le" in video:
+        return False
+    h = max(min(int(size[1]),int(size[2])),round(max(int(size[1]),int(size[2]))*9/16))
+    tag = "60" if fps>30.1 else "30"
+    return caps.get(stream[1]+tag,0)<h<=caps.get("h264"+tag,0)
+
+
 def finish(source, output, mode, ff, command, report, repair=False, codec="source", hardware=True,
-           accelerate=None, stats=None):
+           accelerate=None, stats=None, mute=False, caps=None):
     if mode not in POLICIES or output.suffix not in (".mp4",".mkv") or codec not in ("source","hdr","av1","hevc"):
         raise ValueError("Tarkista tiedostomuoto.")
     report("running","Tarkistetaan videoraitaa…")
     duration,video,audio,_ = probe(ff,source,command)
+    if mute:
+        audio = []
     compatible = mode=="compatible"
     if compatible and codec!="source":
         raise ValueError("Yhteensopivuustila käyttää H.264-muotoa.")
     hdr = re.search("smpte2084|arib-std-b67",video)
+    if mode=="auto" and codec=="source" and not hdr and adapt(video,caps):
+        compatible = True
+        report("running","Sovitetaan kuva laitteen H.264-tukeen…")
     if codec=="hdr" and not hdr:
         raise RuntimeError("HDR-raitaa ei löytynyt tällä tarkkuudella.")
     wanted = "h264" if compatible else codec if codec in ("av1","hevc") else None
@@ -125,7 +144,7 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
         cmd = ff+["-fflags","+genpts"]+inputs(source)
         if other:
             cmd += inputs(other)
-        cmd += ["-map","1:V:0" if other else "0:V:0","-map","0:a?","-map","0:s?",
+        cmd += ["-map","1:V:0" if other else "0:V:0",*([] if mute else ["-map","0:a?"]),"-map","0:s?",
                 "-map_metadata","0","-map_chapters","0"]+flags
         if compatible and any(c!="aac" for c in audio):
             cmd += ["-c:a","aac","-b:a","192k","-ac","2"]
@@ -269,3 +288,18 @@ def cut(ff,source,out,start,end,command,report):
         command(ff+["-ss",str(start)]+inputs(source)+["-t",str(end-start),"-map","0:V:0","-map","0:a?"]
                 +ENCODE+["-c:a","aac","-b:a","192k","-map_chapters","-1",str(out)])
         return 0
+
+def normalize(ff,path,out,command,left,start,end,mute):
+    clock = Timeline()
+    command(ff+["-copyts"]+inputs(path)+["-map","0:V:0","-c","copy","-f","framecrc","-"],feed=clock.feed)
+    if not clock.frames:
+        raise RuntimeError("Kuvia ei löytynyt.")
+    _,first,last = clock.tracks[0]
+    offset = round(first*1000)
+    if offset>start or offset<left-30000 or (left>0 and offset==0 and last*1000<start):
+        raise RuntimeError("Alkua ei voitu varmistaa.")
+    if end>0 and last*1000+max(80,clock.step*1000)<end:
+        raise RuntimeError("Aikaväli jäi vajaaksi.")
+    command(ff+["-copyts"]+inputs(path)+["-map","0:V:0"]+([] if mute else ["-map","0:a?"])+
+            ["-c","copy","-map_chapters","-1","-avoid_negative_ts","disabled","-output_ts_offset",str(-first),str(out)])
+    return out,offset

@@ -26,6 +26,8 @@ window.Tube = {
   }
 }
 window.addEventListener('load',()=>{
+  window.receive('https://vimeo.com/33951933')
+  if (spec({}).site!=='Vimeo' || spec({}).link!=='https://vimeo.com/33951933') return
   window.receive('https://youtu.be/Ab_01234-56?t=1m2s')
   const rows = document.getElementById('rows')
   if (rows.querySelector('input').value !== '1:02') return

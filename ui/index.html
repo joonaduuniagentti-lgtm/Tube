@@ -10,10 +10,12 @@
 <script src="panel.js" defer></script>
 </head>
 <body>
-<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>3.0</small></h1>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>4.0</small></h1>
 <div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button></div></header>
 <dialog id="settings">
 <div class="bar"><h2>Asetukset</h2><button id="close">Sulje</button></div>
+<p>Laitteen videotuet</p>
+<small id="device">Tarkistetaan…</small>
 <p>Tallennuskansio</p><small id="destination"></small>
 <div class="bar"><button id="choose">Valitse kansio</button><button id="default">Palauta oletus</button></div>
 <p>Yhteys</p><button id="verify">Testaa lataus</button>
@@ -37,8 +39,8 @@
 </dialog>
 <main>
 <section class="sourcecard">
-<div class="bar"><label for="source">Videolinkki</label><button id="repair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 6M4 4v6h6M10 9l5 3-5 3z"/></svg>Korjaa video</button></div>
-<div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa linkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
+<div class="bar"><label for="source">Videolinkki <small id="origin"></small></label><button id="repair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 6M4 4v6h6M10 9l5 3-5 3z"/></svg>Korjaa video</button></div>
+<div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa videolinkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
 <div class="bar"><small id="title"></small><button id="inspect">Hae esikatselu</button></div>
 <section id="studio" hidden>
 <video id="film" hidden playsinline muted preload="auto" aria-label="Äänetön esikatselu"></video>
@@ -78,6 +80,8 @@
 <option value="compatible">Paras yhteensopivuus</option>
 </select></label>
 <small id="policyHint"></small>
+<label class="option" id="adaptLine"><input type="checkbox" id="adapt" checked>Optimoi tälle laitteelle</label>
+<small id="adaptHint"></small>
 <label id="codecLine">Kuvan muoto<select id="codec">
 <option value="source">Automaattinen</option><option value="hdr">HDR · säilytä alkuperäinen</option>
 <option value="hevc">HEVC · H.265</option><option value="av1">AV1</option></select></label>

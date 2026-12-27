@@ -77,6 +77,11 @@ class Device {
             }
             check(loaded.await(15,TimeUnit.SECONDS)) { "preview frames" }
             Log.i("DeviceCheck","preview frames OK")
+            val profile = org.json.JSONObject(screen.Bridge().capabilities())
+            check(profile.has("h26430") && profile.has("av1Enc60"))
+            Log.i("DeviceCheck","profile OK")
+            screen.Bridge().submit("""[{"key":"net_test_1","link":"https://vimeo.com/33951933","format":"mp4","start":1000,"end":4000,"mute":true,"quality":1080,"exact":true}]""")
+            await(screen,"mp4",false)
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")

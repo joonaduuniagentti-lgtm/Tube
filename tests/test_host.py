@@ -41,3 +41,34 @@ class Host(unittest.TestCase):
         self.assertEqual(read(io.BytesIO(struct.pack("=I",len(data))+data)),self.data)
         with self.assertRaises(ValueError):
             read(io.BytesIO(struct.pack("=I",20000)))
+
+    def test_device(self):
+        from desktop.media import adapt
+        video="Video: av1 (Main), yuv420p, 1920x1080, 60 fps"
+        self.assertTrue(adapt(video,dict(h26460=1080,av160=720)))
+        self.assertFalse(adapt(video,dict(h26460=720)))
+        self.assertFalse(adapt(video,dict(h26460=1080,av160=1080)))
+        self.assertFalse(adapt(video.replace("420p","420p10le"),dict(h26460=1080)))
+
+    def test_sites(self):
+        from online import samples,spec
+        for site,url in samples.items():
+            args=arguments(spec(site),Path("."))
+            if url:
+                self.assertEqual(args[-1],"https://"+url)
+                self.assertIn("--playlist-items",args)
+        for link in ("file:///a.mp4","https://127.0.0.1/a.mp4","https://example.net/page","https://user@vimeo.com/1"):
+            with self.assertRaises(ValueError):
+                arguments(dict(spec("File"),link=link),Path("."))
+
+    @unittest.skipUnless(__import__("os").environ.get("GITHUB_ACTIONS"),"CI")
+    def test_extractors(self):
+        from online import samples,spec
+        from yt_dlp.extractor import gen_extractor_classes
+        from yt_dlp import parse_options
+        classes=list(gen_extractor_classes())
+        for name in samples:
+            args=arguments(spec(name),Path("."))
+            parse_options(args)
+            if name!="File":
+                self.assertTrue(any(c.IE_NAME!="generic" and c.suitable(args[-1]) for c in classes),name)

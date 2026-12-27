@@ -113,3 +113,8 @@ button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9
 #studio button{font-size:12px;padding:0 1px}.pair{gap:7px}
 input:not([type=checkbox]),select{font-size:15px;padding:0 8px}}
 @media(hover:hover){button:hover:not(:disabled){filter:brightness(1.15);text-decoration:underline}}
+
+#device{white-space:pre-line;font-variant-numeric:tabular-nums}
+#adaptHint{display:block}
+#origin{color:var(--mint);margin-left:4px}
+#origin:empty{display:none}

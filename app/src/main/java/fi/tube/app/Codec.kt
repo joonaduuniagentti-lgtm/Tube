@@ -6,6 +6,26 @@ import java.io.File
 import org.json.JSONObject
 
 object Codec {
+    val profile: String by lazy {
+        val result = JSONObject()
+        val list = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isHardwareAccelerated } }.getOrDefault(emptyList())
+        val sizes = listOf(7680 to 4320,3840 to 2160,2560 to 1440,1920 to 1080,1280 to 720,854 to 480,640 to 360)
+        for ((key,mime) in mapOf("h264" to "video/avc","hevc" to "video/hevc","av1" to "video/av01","vp9" to "video/x-vnd.on2.vp9")) {
+            for (encode in listOf(false,true)) {
+                val caps = list.filter { it.isEncoder==encode && mime in it.supportedTypes }.mapNotNull {
+                    runCatching { it.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
+                }
+                for (rate in listOf(30,60)) {
+                    val size = sizes.firstOrNull { (w,h) ->
+                        caps.any { runCatching { it.areSizeAndRateSupported(w,h,rate.toDouble()) }.getOrDefault(false) }
+                    }
+                    result.put(key+(if (encode) "Enc" else "")+rate,size?.second ?: 0)
+                }
+            }
+        }
+        result.toString()
+    }
+
     fun encode(dir: File, msg: JSONObject, env: Map<String,String>, id: String) {
         val result = runCatching {
             val src = File(msg.getString("file")).canonicalFile
