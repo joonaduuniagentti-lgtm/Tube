@@ -48,6 +48,35 @@ class Device {
             await(screen,"mp4",false)
             screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"preview","play":true,"quality":360,"start":500,"end":-1}]""")
             await(screen,"preview",false)
+            val loaded = CountDownLatch(1)
+            test.runOnMainSync {
+                val view = screen.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as WebView
+                view.evaluateJavascript("""
+                    window.receive('https://youtu.be/Ab_01234-56')
+                    loadMedia(JSON.parse(Tube.peek('')))
+                """.trimIndent(),null)
+                val poll = object: Runnable {
+                    override fun run() {
+                        view.evaluateJavascript("""
+                            (function(){
+                              const player=document.getElementById('film')
+                              if (player.readyState<2 || player.hidden) return false
+                              document.getElementById('next').click()
+                              const a=Number(document.getElementById('seek').value)
+                              document.getElementById('prev').click()
+                              const b=Number(document.getElementById('seek').value)
+                              return a===542 && b===500
+                            })()
+                        """.trimIndent()) { ok ->
+                            if (ok=="true") loaded.countDown()
+                            else if (loaded.count>0) view.postDelayed(this,300)
+                        }
+                    }
+                }
+                view.postDelayed(poll,500)
+            }
+            check(loaded.await(15,TimeUnit.SECONDS)) { "preview frames" }
+            Log.i("DeviceCheck","preview frames OK")
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")

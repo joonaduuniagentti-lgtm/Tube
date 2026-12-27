@@ -116,7 +116,7 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
         if hardware and accelerate:
             accelerated = accelerate(source,video,wanted)
             if accelerated:
-                yield "MediaCodec",["-c:v","copy"],accelerated
+                yield ("MediaCodec" if accelerated[1]=="GPU" else "MediaCodec · CPU"),["-c:v","copy"],accelerated[0]
         for name,flags in encoders(wanted,hardware,accelerate is None):
             yield name,flags,None
     error = None
@@ -161,7 +161,8 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
 
 
 class Timeline:
-    def __init__(self):
+    def __init__(self,collect=False):
+        self.times = [] if collect else None
         self.tracks = {}
         self.keys = []
         self.frames = 0
@@ -184,6 +185,8 @@ class Timeline:
         self.gap = max(self.gap,t-track[2])
         track[2] = max(track[2],t+length*track[0])
         if i==0:
+            if self.times is not None:
+                self.times.append(round(t*1000,4))
             if not self.frames:
                 self.step = length*track[0]
                 self.delay = pts-dts
@@ -204,8 +207,8 @@ class Timeline:
                 raise RuntimeError("Kuvan ja äänen aikaleimat poikkeavat toisistaan.")
 
 
-def timeline(ff,path,command):
-    clock = Timeline()
+def timeline(ff,path,command,collect=False):
+    clock = Timeline(collect)
     command(ff+inputs(path)+["-map","0:V:0","-map","0:a?","-c","copy","-f","framecrc","-"],feed=clock.feed)
     return clock
 

@@ -312,7 +312,7 @@ def execute(job, tools, out, control, work):
             check()
             time.sleep(.15)
         if ready.read_text() in ("GPU","CPU") and target.is_file():
-            return target
+            return target,ready.read_text()
 
     def finish(source,target,repair=False):
         result = media.finish(source,target,mode,ff,command,report,repair,
@@ -383,7 +383,12 @@ def execute(job, tools, out, control, work):
             if sample.stat().st_size>690000:
                 raise RuntimeError("Esikatselu on liian suuri.")
             data.pop("image",None)
-            data.update(clip=base64.b64encode(sample.read_bytes()).decode(),origin=start,
+            if not data["duration"]:
+                data["duration"] = start + round(length*1000)
+            frames = sorted(media.timeline(ff,sample,command,True).times)
+            if not frames:
+                raise RuntimeError("Esikatselussa ei ole kuvia.")
+            data.update(times=frames,clip=base64.b64encode(sample.read_bytes()).decode(),origin=start,
                         rate=float(fps[1]) if fps else 30)
 
         check()
@@ -416,7 +421,8 @@ def execute(job, tools, out, control, work):
         if len(pieces)>1:
             args[args.index("-o")+1] = str(sub).replace("%","%%") + os.sep + "part.%(ext)s"
         if smart:
-            cutfile = sub/("part."+fmt)
+            stem = "part" if len(pieces)>1 else job["key"]+f" [{a}-{b if b>=0 else ''}]"
+            cutfile = sub/(stem+"."+fmt)
             job["copied"] += media.cut(ff,original,cutfile,a,b,command,report)
             files.append(cutfile)
             continue

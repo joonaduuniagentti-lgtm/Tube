@@ -119,3 +119,37 @@ class Media(unittest.TestCase):
                     times=[float(line.split(",")[0]) for line in frames.splitlines() if line[:1].isdigit()]+[5]
                     self.assertGreaterEqual(len(times),4)
                     self.assertLessEqual(max(b-a for a,b in zip(times,times[1:])),2)
+
+    def test_timing(self):
+        clock=host.media.Timeline()
+        for line in ("#tb 0: 1/1000","#tb 1: 1/1000","0,0,0,100,20,0","1,0,0,100,12,0"):
+            clock.feed(line)
+        clock.verify(.1,1)
+        clock.feed("1,100,100,450,12,0")
+        with self.assertRaisesRegex(RuntimeError,"äänen"):
+            clock.verify(.1,1)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg")
+    def test_splice(self):
+        def command(args,feed=None,trace=False):
+            p=subprocess.run(args,capture_output=True,text=True,check=True)
+            if feed:
+                for line in p.stdout.splitlines():
+                    feed(line)
+            return p.stdout+p.stderr
+        ff=["ffmpeg","-v","error","-y"]
+        def frames(file):
+            data=command(ff+["-i",str(file),"-an","-f","framemd5","-"])
+            return [x.split(",")[-1] for x in data.splitlines() if x.startswith("0,")]
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)
+            source=path/"sample.mp4"
+            out=path/"out.mp4"
+            command(ff+["-f","lavfi","-i","testsrc2=s=160x120:r=24","-f","lavfi","-i","anullsrc",
+                        "-t","6","-c:v","libx264","-g","48","-c:a","aac",str(source)])
+            copied=host.media.cut(ff,source,out,500,5500,command,lambda *_:None)
+            self.assertEqual(copied,48)
+            encoded=frames(out)
+            self.assertEqual(len(encoded),120)
+            self.assertEqual(encoded[36:84],frames(source)[48:96])
+            self.assertEqual(host.media.cut(ff,source,out,100,800,command,lambda *_:None),0)

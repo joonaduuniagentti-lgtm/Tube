@@ -57,7 +57,7 @@ function draw() {
   $('watch').textContent=playing ? (film.paused?'▶  Toista':'Ⅱ  Tauko') : '▶  Hae 6 s esikatselu'
   const inSheet=t=>!playing && ready && t>=offset && t<offset+span
   function picture(context,t,x,y,w,h) {
-    if (!inSheet(t)) return
+    if (!ready || t<offset || t>=offset+span) return
     const frame=Math.min(columns*rows-1,Math.floor((t-offset)*fps/1000))
     const dx=sheet.naturalWidth/columns,dy=sheet.naturalHeight/rows
     context.drawImage(sheet,(frame%columns)*dx,Math.floor(frame/columns)*dy,dx,dy,x,y,w,h)
@@ -108,9 +108,15 @@ function jump(ms) {
 }
 function step(n) {
   if (!media?.clip) return
-  const i=Math.round(($('seek').value-media.origin)*media.rate/1000)
-  const target=media.origin+Math.max(0,i+n)*1000/media.rate
-  if (inside(target)) jump(target)
+  const times=media.times
+  if (!times?.length) return
+  const ms=Number($('seek').value)-media.origin
+  let current=times.length-1
+  while (current>0 && times[current]>ms+.51) current--
+  const target=times[Math.max(0,current+n)]
+  if (target===undefined) return
+  jump(media.origin+target)
+  film.currentTime=(target+0.5)/1000
 }
 function follow() {
   if (film.paused || !media?.clip) return
@@ -208,7 +214,8 @@ function refresh() {
   const smart=!$('smartLine').hidden && $('smart').checked
   $('codecHint').textContent=codec==='hdr' ? 'Vaatii HDR-lähteen. Käytä koko videota tai nopeaa rajausta.' :
     codec!=='source' ? 'Muunnetaan tarvittaessa. Koodaus voi kestää pitkään ja edellyttää laitetukea.' : ''
-  $('policyHint').textContent=smart ? 'Kopioi ehjät H.264-jaksot ja pakkaa reunat. Tarvittaessa pakkaa koko leikkeen.' : exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
+  $('policyHint').textContent=codec==='hdr' ? 'HDR säilyy ilman uudelleenpakkausta.' :
+    codec!=='source' ? 'Valittu kuvan muoto ohittaa tallennustavan koodekkisuosituksen.' : smart ? 'Kopioi ehjät H.264-jaksot ja pakkaa reunat. Tarvittaessa pakkaa koko leikkeen.' : exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
     auto:'Suosii H.264:ää, jos sitä on saatavilla parhaalla sallitulla tarkkuudella.',
     quality:'Säilyttää valitun lähteen kuvan ja äänen ilman uutta pakkausta.',
     compatible:'H.264 ja AAC. Muuntaa tarvittaessa, mikä vie aikaa ja voi hieman heikentää laatua.'
