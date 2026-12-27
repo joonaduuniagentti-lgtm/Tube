@@ -66,5 +66,9 @@
   "--embed-subs",
   "--sub-langs",
   "fi,en"
+ ],
+ "silent": [
+  "-f",
+  "bv[ext=mp4][height<=@]"
  ]
 }

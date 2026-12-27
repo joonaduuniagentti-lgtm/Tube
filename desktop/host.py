@@ -45,6 +45,8 @@ def arguments(job, folder):
     section = start > 0 or end != -1
     exact = section and job.get("exact")
     profile = "avc" if exact and fmt == "mp4" else fmt
+    if job.get("mute") and fmt == "mp4":
+        profile = "silent"
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     stamp = ""
     if section:
