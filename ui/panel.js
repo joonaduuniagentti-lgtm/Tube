@@ -269,6 +269,7 @@ function display(rows) {
     const bounds = job.start || job.end >= 0 ? ' · '+time(job.start)+' – '+(job.end < 0 ? 'loppu' : time(job.end)) : ''
     label.textContent = update ? 'Moottori' : job.format.toUpperCase()+' · '+job.key+bounds
     if (job.verify) label.textContent='Yhteystesti'
+    if (job.format==='jpg') label.textContent='JPG · '+job.key+' · '+time(job.start)
     if (job.pieces) label.textContent=job.format.toUpperCase()+' · '+job.pieces.length+' osaa'
     if (job.format==='preview') label.textContent='Esikatselu'
     detail.textContent = job.detail
@@ -327,7 +328,14 @@ $('source').oninput = () => {
     const text = $('source').value
     const v = parse(text)
     if (activeKey !== v.key || v.start || v.end !== -1) receive(text)
-  } catch {}
+  } catch {
+    if (activeKey) {
+      activeKey=''
+      resetMedia()
+      $('rows').replaceChildren()
+      mode(false)
+    }
+  }
 }
 $('reset').onclick = () => {
   if (!mobile) chrome.storage.session.remove('draft')
@@ -350,12 +358,11 @@ resetMedia()
 refresh()
 if (mobile) {
   $('update').hidden = false
-  $('update').onclick = guard(()=>send('submit',[{format:'update'}]))
   const poll = () => {
     if (document.hidden) return
     display(JSON.parse(Tube.list()))
     const latest=Tube.peek?.(previewId || '')
-    if (latest) loadMedia(JSON.parse(latest))
+    if (latest) { const data=JSON.parse(latest); loadMedia(data); if (data.key!==activeKey) previewId=data.id }
     if (Tube.folder) folder(Tube.folder())
   }
   poll()

@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application' version '8.10.1'
     id 'org.jetbrains.kotlin.android' version '2.1.21'
 }
+def packageAssets = tasks.register('packageAssets', Sync) {
+    from('../ui') { exclude 'manifest.json', 'worker.js' }
+    from('../desktop') { include 'host.py' }
+    into layout.buildDirectory.dir('generated/client')
+}
 android {
     namespace 'fi.tube.app'
     buildFeatures { buildConfig true }
@@ -15,7 +20,7 @@ android {
         versionName '2.0.0'
         ndk { abiFilters (project.findProperty('targetAbi') ?: 'arm64-v8a') }
     }
-    sourceSets.main.assets.srcDirs = ['../ui','../desktop']
+    sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('generated/client')]
     buildTypes.release.signingConfig = signingConfigs.debug
     packaging.jniLibs {
         useLegacyPackaging = true
@@ -33,3 +38,5 @@ dependencies {
     implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
     implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
 }
+
+tasks.named('preBuild').configure { dependsOn packageAssets }

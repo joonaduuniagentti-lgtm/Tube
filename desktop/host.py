@@ -245,7 +245,7 @@ def execute(job, tools, out, control, work):
                 if capture and line.startswith("{"):
                     output = json.loads(line)
                     continue
-                if "ERROR:" in line or (not error and line.strip()):
+                if "ERROR:" in line or (not error and line.strip()) or "Error" in line:
                     error = line.strip()[:500]
                 progress = re.search(r"\[download\]\s+([\d.]+)%",line)
                 if progress and time.monotonic()-last >= .4:

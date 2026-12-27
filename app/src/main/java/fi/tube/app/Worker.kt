@@ -184,6 +184,12 @@ class Worker : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        if (current.isNotEmpty()) Jobs.pause(current)
+        pool.shutdownNow()
+        stopSelf()
+    }
+
     override fun onDestroy() {
         if (current.isNotEmpty()) Jobs.cancel(current)
         pool.shutdownNow()

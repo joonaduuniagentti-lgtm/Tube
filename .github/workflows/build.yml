@@ -27,7 +27,7 @@ jobs:
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           PYTHONPATH=. python3 tests/online.py
   device:
-    if: inputs.integration || github.event.head_commit.message == 'Integration'
+    if: inputs.integration
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -61,7 +61,6 @@ jobs:
       - if: always()
         run: grep -hr -e 'DeviceCheck' -e 'AssertionError' -e 'IllegalStateException' app/build/outputs/androidTest-results | tail -15
   build:
-    if: github.event.head_commit.message != 'Integration'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -90,6 +89,8 @@ jobs:
           gradle --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Tube.apk
           unzip -l Tube.apk > /tmp/list
+          for asset in index.html panel.js core.js style.css host.py profiles.json; do grep "assets/$asset" /tmp/list; done
+          if grep -Eq 'assets/(sign.py|install.py|fixture|worker.js)' /tmp/list; then exit 1; fi
           for lib in libpython.so libqjs.so libffmpeg.so; do grep "lib/arm64-v8a/$lib" /tmp/list; done
       - name: Sign
         env:

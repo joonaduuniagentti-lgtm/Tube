@@ -33,7 +33,25 @@ window.addEventListener('load',()=>{
   fields[0].value = '1:02,5'
   fields[1].value = '70'
   fields[2].value = '88'
-  document.getElementById('go').click()
+  const el=id=>document.getElementById(id)
+  loadMedia({id:'abc',title:'Test',duration:120000,key:'Ab_01234-56',rates:[[720,3000,'mp4']]})
+  if (el('studio').hidden || !el('estimate').textContent) return
+  el('merge').click()
+  if (!joined()) return
+  el('merge').click()
+  el('save').click()
+  el('name').value='Test'
+  el('confirm').click()
+  if (el('profiles').value!=='Test') return
+  el('format').value='jpg'
+  el('format').onchange()
+  el('seek').value=90000
+  el('markIn').click()
+  if (el('frame').value!=='1:30') return
+  el('profiles').onchange()
+  if (el('format').value!=='mp4') return
+  el('clip').click()
+  el('go').click()
 })
 """)
             result = subprocess.run(["google-chrome","--headless","--disable-gpu",
