@@ -21,16 +21,27 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.13'
-      - run: |
+      - name: Verify and assemble
+        run: |
+          node --check ui/worker.js
+          node --check ui/panel.js
           node --test tests/*.mjs
           python3 -m unittest discover tests
           gradle --no-daemon :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk Tube.apk
           unzip -l Tube.apk > /tmp/list
           for lib in libpython.so libqjs.so libffmpeg.so; do grep "lib/arm64-v8a/$lib" /tmp/list; done
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify Tube.apk
           sha256sum Tube.apk
       - uses: actions/upload-artifact@v4
         with:
           name: Tube
           path: Tube.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Desktop
+          path: |
+            ui
+            desktop/*.py
           if-no-files-found: error

@@ -23,8 +23,13 @@ class Main : Activity() {
         screen = WebView(this)
         screen.setBackgroundColor(Color.rgb(15, 20, 25))
         screen.setOnApplyWindowInsetsListener { view, w ->
-            view.setPadding(w.systemWindowInsetLeft, w.systemWindowInsetTop,
-                w.systemWindowInsetRight, w.systemWindowInsetBottom)
+            val insets = if (Build.VERSION.SDK_INT >= 30) {
+                w.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+            } else {
+                @Suppress("DEPRECATION")
+                w.systemWindowInsets
+            }
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
             w
         }
         screen.settings.apply {
@@ -56,7 +61,7 @@ class Main : Activity() {
 
     private fun receive(value: Intent) {
         if (value.action != Intent.ACTION_SEND) return
-        shared = value.getStringExtra(Intent.EXTRA_TEXT).orEmpty().take(4096)
+        shared = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().take(4096)
         deliver()
     }
 

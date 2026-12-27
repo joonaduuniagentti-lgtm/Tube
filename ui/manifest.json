@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Tube",
+  "version": "1.0.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjiH6y4/TH8HdYr6rjYcHsFJ0RYMCNgN3bsjZKTQXuzhtzFAdSb4+sS0bnfymJWEXtip7oFhPKZO4gszRklGGHwLFsaA98hTU1c6YIIYVO836DqMF6XDydu+cUrFY/TQ8BflSB8I7WGYhgZMFB3xH1MwJyjt3XxsN3/Tm9Qlg/5fvaQuDcb+zyt25pr97LWmlWabw2JhuCmNHgSyZbklTqD03qwczoTFLKA8irUVTgPbUlbd4GSzVTQ95ItCR7us9M93YlP1UbxWEFz/Mz8YjjdsgyigOZSGLEO/7xKtodJ2XJaWWf4zy0YWMs+e6N2rqiwrcxDA38gNh3CmBP5LokwIDAQAB",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "nativeMessaging"
+  ],
+  "action": {
+    "default_popup": "index.html"
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}

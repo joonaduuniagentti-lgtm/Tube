@@ -36,6 +36,11 @@ function refresh() {
   $('add').disabled = cuts().length >= 16
   for (const row of cuts()) row.querySelector('.remove').hidden = cuts().length === 1
 }
+function remember() {
+  if (mobile || !activeKey) return
+  const rows = cuts().map(row=>[...row.querySelectorAll('input')].map(e=>e.value))
+  chrome.storage.session.set({draft:{key:activeKey,clipping,rows}})
+}
 function mode(enable) {
   clipping = enable
   if (enable && !cuts().length) add()
@@ -55,7 +60,8 @@ function add(a='',b='') {
   const inputs = row.querySelectorAll('input')
   inputs[0].value = a
   inputs[1].value = b
-  row.oninput = () => {
+  row.oninput = (evt) => {
+    if (evt) remember()
     const info = row.querySelector('small')
     try {
       const r = range(inputs[0].value,inputs[1].value)
@@ -68,10 +74,10 @@ function add(a='',b='') {
       const tab = await tabInfo()
       if (tab.key !== parse($('source').value).key || tab.now === null) throw Error('Avaa sama video välilehdelle.')
       inputs[i].value = time(tab.now)
-      row.oninput()
+      row.oninput(true)
     })
   })
-  row.querySelector('.remove').onclick = () => { row.remove(); refresh() }
+  row.querySelector('.remove').onclick = () => { row.remove(); refresh(); remember() }
   $('rows').append(row)
   row.oninput()
   refresh()
@@ -79,6 +85,7 @@ function add(a='',b='') {
 window.receive = function(text) {
   $('source').value = text
   $('rows').replaceChildren()
+  activeKey = ''
   warning()
   mode(false)
   try {
@@ -177,6 +184,7 @@ $('source').oninput = () => {
   } catch {}
 }
 $('reset').onclick = () => {
+  if (!mobile) chrome.storage.session.remove('draft')
   activeKey = ''
   $('source').value = ''
   $('rows').replaceChildren()
@@ -184,9 +192,9 @@ $('reset').onclick = () => {
   warning()
   $('source').focus()
 }
-$('add').onclick = () => add()
-$('full').onclick = () => { warning(); mode(false) }
-$('clip').onclick = () => { warning(); mode(true) }
+$('add').onclick = () => { add(); remember() }
+$('full').onclick = () => { warning(); mode(false); remember() }
+$('clip').onclick = () => { warning(); mode(true); remember() }
 $('clear').onclick = guard(()=>send('clear'))
 for (const id of fields) $(id).onchange = () => { settings(true); refresh() }
 settings(false)
@@ -200,9 +208,17 @@ if (mobile) {
 } else {
   document.body.classList.add('popup')
   $('tab').hidden = false
-  $('tab').onclick = guard(async()=>receive((await tabInfo()).url))
-  chrome.tabs.query({active:true,currentWindow:true}).then(([tab])=>{
-    try { parse(tab.url); receive(tab.url) } catch {}
+  $('tab').onclick = guard(async()=>{ receive((await tabInfo()).url); remember() })
+  Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.session.get('draft')]).then(([[tab],{draft}])=>{
+    try {
+      const current = parse(tab.url)
+      receive(tab.url)
+      if (draft && draft.key === current.key) {
+        $('rows').replaceChildren()
+        draft.rows.forEach(pair=>add(...pair))
+        mode(draft.clipping)
+      }
+    } catch {}
   })
   chrome.storage.local.get('jobs').then(({jobs})=>display(jobs || []))
   chrome.storage.onChanged.addListener(changes=>{ if (changes.jobs) display(changes.jobs.newValue || []) })
