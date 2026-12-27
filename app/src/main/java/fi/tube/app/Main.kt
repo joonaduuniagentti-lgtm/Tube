@@ -11,6 +11,7 @@ import android.webkit.*
 import android.widget.Toast
 import org.json.*
 import java.util.UUID
+import java.io.File
 
 class Main : Activity() {
     private lateinit var screen: WebView
@@ -77,7 +78,41 @@ class Main : Activity() {
         super.onDestroy()
     }
 
+    private fun startTasks(tasks: JSONArray) {
+        startForegroundService(Intent(this@Main, Worker::class.java).putExtra("tasks",tasks.toString()))
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode != 11 || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            getSharedPreferences("settings",0).edit().putString("folder",uri.toString()).apply()
+        } catch (_: Exception) {
+            Toast.makeText(this,"Kansiota ei voi käyttää.",Toast.LENGTH_LONG).show()
+        }
+    }
+
     inner class Bridge {
+        @JavascriptInterface fun peek() = Jobs.preview
+        @JavascriptInterface fun version() = BuildConfig.VERSION_NAME
+        @JavascriptInterface fun releases() {
+            runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml"))) }
+        }
+        @JavascriptInterface fun folder(): String {
+            val raw = getSharedPreferences("settings",0).getString("folder",null) ?: return "Lataukset / Tube"
+            return Uri.parse(raw).lastPathSegment?.substringAfterLast(':') ?: "Valittu kansio"
+        }
+        @JavascriptInterface fun choose(reset: Boolean) {
+            if (reset) getSharedPreferences("settings",0).edit().remove("folder").apply()
+            else runOnUiThread { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION),11) }
+        }
+        @JavascriptInterface fun pause(id: String) = Jobs.pause(id)
+        @JavascriptInterface fun resume(id: String) {
+            runOnUiThread { Jobs.resume(id)?.let { startTasks(JSONArray().put(it)) } }
+        }
         @JavascriptInterface fun list() = Jobs.list()
         @JavascriptInterface fun clear() = Jobs.clear()
         @JavascriptInterface fun cancel(id: String) = Jobs.cancel(id)
@@ -108,9 +143,7 @@ class Main : Activity() {
                         getPreferences(0).edit().putBoolean("asked", true).apply()
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
                     }
-                    val service = Intent(this@Main, Worker::class.java)
-                    service.putExtra("tasks", JSONArray(tasks).toString())
-                    startForegroundService(service)
+                    startTasks(JSONArray(tasks))
                 } catch (_: Exception) {
                     Toast.makeText(this@Main, "Käynnistys epäonnistui. Tarkista tiedot.", Toast.LENGTH_LONG).show()
                 }
@@ -122,7 +155,7 @@ class Main : Activity() {
 fun validate(j: JSONObject) {
     if (j.optString("format") == "update") return
     require(j.getString("key").matches(Regex("[a-zA-Z0-9_-]{11}")))
-    require(j.getString("format") in listOf("mp4","mkv","mp3","m4a","opus"))
+    require(j.getString("format") in listOf("mp4","mkv","mp3","m4a","opus","gif","jpg","preview"))
     require(j.getInt("quality") in listOf(2160,1440,1080,720,480,360))
     val start = j.getLong("start")
     val end = j.getLong("end")
@@ -132,15 +165,19 @@ fun validate(j: JSONObject) {
 object Jobs {
     private lateinit var prefs: SharedPreferences
     private val rows = mutableListOf<JSONObject>()
-    private val active = setOf("queue","running")
+    private val active = setOf("queue","running","paused","pausing")
+    @Volatile var preview = ""
+    private lateinit var root: File
+    private var pipe: Pair<String,Process>? = null
 
     @Synchronized fun init(context: Context) {
         if (::prefs.isInitialized) return
+        root = File(context.noBackupFilesDir,"work")
         prefs = context.getSharedPreferences("queue", 0)
         val data = JSONArray(prefs.getString("data","[]")!!)
         for (i in 0 until data.length()) {
             val j = data.getJSONObject(i)
-            if (j.optString("state") in active) j.put("state","error").put("detail","Keskeytyi. Yritä uudelleen.")
+            if (j.optString("state") in active) j.put("state","paused").put("detail","Tauolla")
             rows.add(j)
         }
     }
@@ -151,22 +188,54 @@ object Jobs {
         prefs.edit().putString("data", list()).apply()
     }
     private fun row(id: String) = rows.find { it.optString("id") == id }
-    @Synchronized fun add(j: JSONObject) { rows.add(0, JSONObject(j.toString())); save() }
+    @Synchronized fun add(j: JSONObject) { if (row(j.getString("id")) == null) rows.add(0, JSONObject(j.toString())); save() }
     @Synchronized fun list() = JSONArray(rows).toString()
-    @Synchronized fun uri(id: String): Uri? = row(id)?.optString("uri")?.takeIf { it.startsWith("content://media/") }?.let { Uri.parse(it) }
+    @Synchronized fun uri(id: String): Uri? = row(id)?.optString("uri")?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
     @Synchronized fun clear() { rows.removeAll { it.optString("state") !in active }; save() }
-    @Synchronized fun live(id: String) = row(id)?.optString("state") in active
+    @Synchronized fun live(id: String) = row(id)?.optString("state") in setOf("running","queue")
     @Synchronized fun set(id: String, state: String, detail: String, percent: Int = -1, uri: Uri? = null): Boolean {
-        if (!live(id)) return false
+        if (!live(id) && !(row(id)?.optString("state") == "pausing" && state == "paused")) return false
         row(id)!!.put("state",state).put("detail",detail).put("percent",percent).put("uri",uri?.toString())
         if (state != "running") save()
         return true
     }
-    fun cancel(id: String) {
-        if (set(id,"cancel","Peruttu")) {
-            Thread {
-                runCatching { com.yausername.youtubedl_android.YoutubeDL.destroyProcessById(id) }
-            }.start()
+
+    @Synchronized fun attach(id: String, p: Process) {
+        pipe = id to p
+        if (!live(id)) signal(id, row(id)?.optString("state")=="pausing")
+    }
+    private fun signal(id: String, pause: Boolean) {
+        val p = pipe?.takeIf { it.first == id }?.second ?: return
+        runCatching { p.outputStream.write(("{\"pause\":" + pause + "}\n").toByteArray()); p.outputStream.flush() }
+    }
+    @Synchronized fun pause(id: String) {
+        val job = row(id) ?: return
+        if (!live(id)) return
+        if (job.optString("state")=="queue") set(id,"paused","Tauolla")
+        else {
+            set(id,"pausing","Pysäytetään…")
+            signal(id,true)
         }
     }
+    @Synchronized fun resume(id: String): JSONObject? {
+        val job = row(id) ?: return null
+        if (job.optString("state")!="paused") return null
+        job.put("state","queue").put("detail","Jonossa")
+        save()
+        return JSONObject(job.toString())
+    }
+    @Synchronized fun cancel(id: String) {
+        val job = row(id) ?: return
+        if (job.optString("state") !in active) return
+        if (job.optString("state")=="paused") Thread { File(root,id).deleteRecursively() }.start()
+        job.put("state","cancel").put("detail","Peruttu")
+        save()
+        signal(id,false)
+    }
+    @Synchronized fun finish(id: String): Boolean {
+        if (pipe?.first == id) pipe = null
+        if (row(id)?.optString("state")=="pausing") set(id,"paused","Tauolla")
+        return row(id)?.optString("state")=="paused"
+    }
 }
+

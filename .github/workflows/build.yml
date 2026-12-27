@@ -8,20 +8,47 @@ permissions:
   contents: read
 jobs:
   check:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Integration'
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: denoland/setup-deno@v2
       - run: |
           python3 -m venv "$RUNNER_TEMP/env"
           source "$RUNNER_TEMP/env/bin/activate"
           pip -q install "yt-dlp[default]"
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           PYTHONPATH=. python3 tests/online.py
+  device:
+    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Integration'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - run: |
+          sudo chmod 666 /dev/kvm
+          gradle -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: gradle -PtargetAbi=x86_64 :app:connectedDebugAndroidTest
+      - if: always()
+        run: grep -hr -e 'DeviceCheck' -e 'AssertionError' -e 'IllegalStateException' app/build/outputs/androidTest-results | tail -15
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.head_commit.message != 'Check'
+    if: github.event.head_commit.message != 'Integration'
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:

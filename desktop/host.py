@@ -1,3 +1,7 @@
+import base64
+import uuid
+import urllib.request
+import urllib.parse
 import json
 import os
 from pathlib import Path
@@ -12,7 +16,8 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parent
-PROFILES = json.loads((ROOT.parent / "ui/profiles.json").read_text(encoding="utf-8"))
+MOBILE = bool(os.environ.get("TUBE_BIN"))
+PROFILES = json.loads(((ROOT if MOBILE else ROOT.parent / "ui") / "profiles.json").read_text(encoding="utf-8"))
 WINDOWS = os.name == "nt"
 
 
@@ -26,8 +31,11 @@ def read(stream):
     return json.loads(stream.read(size))
 
 
-def report(state, detail, percent=-1):
-    data = json.dumps(dict(state=state, detail=detail, percent=percent)).encode()
+def report(state, detail, percent=-1, **extra):
+    data = json.dumps(dict(state=state, detail=detail, percent=percent, **extra)).encode()
+    if MOBILE:
+        print(data.decode(),flush=True)
+        return
     sys.stdout.buffer.write(struct.pack("=I", len(data)) + data)
     sys.stdout.buffer.flush()
 
@@ -37,7 +45,7 @@ def arguments(job, folder):
     start, end = job["start"], job["end"]
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", key):
         raise ValueError("Tarkista linkki.")
-    if fmt not in ("mp4", "mkv", "mp3", "m4a", "opus") or quality not in (360, 480, 720, 1080, 1440, 2160):
+    if fmt not in ("mp4", "mkv", "mp3", "m4a", "opus", "gif", "jpg", "preview") or quality not in (360, 480, 720, 1080, 1440, 2160):
         raise ValueError("Tarkista asetukset.")
     if not (type(start) is int and type(end) is int and 0 <= start < 360000000 and
             (end == -1 or start < end < 360000000)):
@@ -47,6 +55,10 @@ def arguments(job, folder):
     profile = "avc" if exact and fmt == "mp4" else fmt
     if job.get("mute") and fmt == "mp4":
         profile = "silent"
+    if fmt in ("gif", "jpg", "preview"):
+        profile = "silent"
+        if fmt == "preview":
+            quality = 360
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     stamp = ""
     if section:
@@ -56,7 +68,7 @@ def arguments(job, folder):
         if exact:
             args.append("--force-keyframes-at-cuts")
     else:
-        if job.get("meta"):
+        if job.get("meta") and fmt not in ("gif","jpg","preview"):
             args.append("--embed-metadata")
         if job.get("subs") and fmt in ("mp4", "mkv"):
             args += PROFILES["subs"]
@@ -100,79 +112,266 @@ def stop(proc):
             pass
 
 
-def execute(job, tools, out, cancelled):
-    out.mkdir(exist_ok=True, parents=True)
-    env = os.environ.copy()
-    env["PATH"] = os.pathsep.join([str(Path(p).parent) for p in tools.values()] + [env.get("PATH", "")])
-    with tempfile.TemporaryDirectory(dir=out, prefix=".work-") as work:
-        args = [tools["yt-dlp"], "--ffmpeg-location", str(Path(tools["ffmpeg"]).parent),
-                "--js-runtimes", "deno:" + tools["deno"]] + arguments(job, Path(work))
-        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                errors="replace", env=env, start_new_session=not WINDOWS,
-                                creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
-        finished = threading.Event()
 
+class Interrupted(Exception):
+    pass
+
+
+def diagnosis(raw):
+    for tests, explanation in [
+        (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista moottorin päivitys."),
+        (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
+        (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
+        (("requested format","no video formats"), "Valittu laatu ei ole saatavilla. Vaihda muotoa tai enimmäislaatua."),
+        (("disk full", "no space", "errno 28"), "Tila loppui. Vapauta tilaa myös väliaikaisille tiedostoille."),
+        (("permission denied", "read-only"), "Tarkista tallennuskansion käyttöoikeudet."),
+        (("timeout", "timed out", "network", "resolve", "unreachable"), "Verkkoyhteys katkesi. Tarkista yhteys ja yritä uudelleen."),
+        (("encoder", "decoder", "codec"), "Koodekki ei ole käytettävissä. Kokeile MP4-muotoa tai nopeaa rajausta."),
+        (("javascript runtime","challenge solving"), "Tarkista moottorin ja JavaScript-tuen päivitykset."),
+        (("video unavailable", "removed"), "Videota ei ole saatavilla."),
+        (("subtitle",), "Tekstityksen haku epäonnistui. Kokeile ilman tekstityksiä."),
+    ]:
+        if any(s in raw.lower() for s in tests):
+            return explanation
+    return re.sub(r"https?://\S+", "…", raw.strip().splitlines()[-1] if raw.strip() else "Käsittely epäonnistui.")[:200]
+
+
+def inspect_video(info, start):
+    seconds = float(info.get("duration") or 0)
+    formats = info.get("formats") or []
+    rates = []
+    for f in formats:
+        if f.get("vcodec") == "none" or not f.get("height") or f.get("ext") not in ("mp4","webm"):
+            continue
+        size = f.get("filesize") or f.get("filesize_approx")
+        rate = size * 8 / seconds / 1000 if size and seconds else f.get("tbr")
+        if rate:
+            rates.append([int(f["height"]),round(rate),f["ext"]])
+    data = dict(title=str(info.get("title",""))[:160],duration=round(seconds*1000),rates=rates[:100])
+    if not seconds:
+        return data
+    sheets = [f for f in formats if f.get("protocol") == "mhtml" and f.get("fragments") and f.get("columns") and f.get("rows")]
+    for f in sorted(sheets,key=lambda x: abs((x.get("width") or 0)-160)):
+        offset = 0
+        for fragment in f["fragments"]:
+            span = float(fragment.get("duration") or 0)
+            if start / 1000 < offset+span and span:
+                url = fragment.get("url","")
+                if not safe_image(url):
+                    break
+                try:
+                    data.update(image=image(url), columns=f["columns"],rows=f["rows"],
+                                offset=round(offset*1000),span=round(span*1000),fps=f.get("fps") or f["columns"]*f["rows"]/span)
+                    return data
+                except Exception:
+                    break
+            offset += span
+    for f in reversed(info.get("thumbnails") or []):
+        url = f.get("url","")
+        if not safe_image(url):
+            continue
+        try:
+            data.update(image=image(url),columns=1,rows=1,offset=0,span=round(seconds*1000),fps=0)
+            break
+        except Exception:
+            break
+    return data
+
+
+def safe_image(url):
+    parsed = urllib.parse.urlsplit(url)
+    return parsed.scheme == "https" and (parsed.hostname or "").endswith(".ytimg.com")
+
+
+def image(url):
+    with urllib.request.urlopen(url,timeout=10) as result:
+        content = result.read(420001)
+        if len(content)>420000 or not content.startswith((b"\xff\xd8",b"RIFF",b"\x89PNG")):
+            raise ValueError()
+        return base64.b64encode(content).decode()
+
+
+def filters(fmt, width=540, fps=12):
+    if fmt == "jpg":
+        return ["-frames:v","1","-q:v","2"]
+    if width not in (320,540,720) or fps not in (8,12,16):
+        raise ValueError("Tarkista GIF-asetukset.")
+    chain = f"fps={fps},scale='min({width},iw)':-2:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a"
+    return ["-filter_complex_threads","1","-filter_complex",chain,"-loop","0"]
+
+
+def join_args(files, target):
+    listing = target.parent / "parts.txt"
+    listing.write_text("".join(f"file '{i}/{file.name}'\n" for i,file in enumerate(files)),encoding="utf-8")
+    return ["-f","concat","-safe","1","-i",str(listing),"-c","copy",str(target)]
+
+
+def execute(job, tools, out, control, work):
+    work.mkdir(parents=True,exist_ok=True)
+    env = os.environ.copy()
+    env["PATH"] = os.pathsep.join([str(Path(p).parent) for p in tools.values()] + [env.get("PATH","")])
+    ffmpeg = tools["ffmpeg"]
+    if MOBILE:
+        base = [os.environ["TUBE_BIN"]+"/libpython.so", str(tools["yt-dlp"]), "--ffmpeg-location",ffmpeg,
+                "--js-runtimes","quickjs:"+str(tools["quickjs"])]
+    else:
+        base = [tools["yt-dlp"], "--ffmpeg-location", str(Path(ffmpeg).parent),
+                "--js-runtimes","deno:"+tools["deno"]]
+    def check():
+        if control:
+            raise Interrupted(control[0])
+    def command(cmd, capture=False):
+        check()
+        proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
+            start_new_session=not WINDOWS, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
+        finished = threading.Event()
         def watch():
             while not finished.wait(.15):
-                if cancelled.is_set():
+                if control:
                     stop(proc)
                     return
-
-        threading.Thread(target=watch, daemon=True).start()
-        error = "Käsittely epäonnistui."
+        threading.Thread(target=watch,daemon=True).start()
+        error = ""
         last = 0
+        output = None
         try:
-            report("running", "Rajataan…" if job["start"] or job["end"] >= 0 else "Haetaan…")
             for line in proc.stdout:
-                if "ERROR:" in line:
-                    error = re.sub(r"https?://\S+", "…", line.strip())[:210]
-                progress = re.search(r"\[download\]\s+([\d.]+)%", line)
-                if progress and time.monotonic() - last >= .4:
+                if capture and line.startswith("{"):
+                    output = json.loads(line)
+                    continue
+                if "ERROR:" in line or (not error and line.strip()):
+                    error = line.strip()[:500]
+                progress = re.search(r"\[download\]\s+([\d.]+)%",line)
+                if progress and time.monotonic()-last >= .4:
                     last = time.monotonic()
-                    report("running", line[10:].strip()[:100], int(float(progress[1])))
-                elif line.startswith(("[Merger]", "[ExtractAudio]", "[VideoRemuxer]")):
-                    report("running", "Viimeistellään…")
+                    report("running",line[10:].strip()[:100],int(float(progress[1])))
+                elif line.startswith(("[Merger]","[ExtractAudio]","[VideoRemuxer]")):
+                    report("running","Viimeistellään…")
             code = proc.wait()
         finally:
             finished.set()
             stop(proc)
             proc.wait()
             proc.stdout.close()
-        if cancelled.is_set():
-            return report("cancel", "Peruttu")
-        if code:
-            raise RuntimeError(error)
-        paths = [p for p in Path(work).glob("*." + job["format"]) if p.is_file() and p.stat().st_size]
-        if not paths:
-            raise RuntimeError("Tiedostoa ei muodostunut.")
-        result = publish(max(paths, key=lambda p:p.stat().st_size), out)
-        report("done", result.name, 100)
+        check()
+        if code or (capture and not output):
+            raise RuntimeError(diagnosis(error))
+        return output
+
+    fmt = job["format"]
+    pieces = job.get("pieces") or [dict(start=job["start"], end=job["end"])]
+    if not 1 <= len(pieces) <= 16 or len(pieces)>1 and fmt not in ("mp4","mkv","mp3","m4a","opus"):
+        raise ValueError("Tarkista rajaukset.")
+    arguments(job,work)
+    if fmt == "preview":
+        report("running","Haetaan aikajanaa…")
+        info = command(base+["--ignore-config","--no-playlist","--skip-download","--dump-single-json",
+            "--ignore-no-formats-error","--socket-timeout","15","--retries","2",
+            "https://www.youtube.com/watch?v="+job["key"]],True)
+        data = inspect_video(info,job["start"])
+        check()
+        return data
+    files = []
+    for i, piece in enumerate(pieces):
+        check()
+        a,b = piece["start"],piece["end"]
+        if fmt == "jpg":
+            b = min(a+1500,359999999)
+        if fmt == "gif" and not 100 <= b-a <= 30000:
+            raise ValueError("GIF-leikkeen sallittu kesto on 0,1–30 s.")
+        sub = work / str(i)
+        sub.mkdir(exist_ok=True)
+        args = arguments(dict(job,start=a,end=b,exact=job.get("exact") or fmt in ("gif","jpg")),sub)
+        report("running",f"Osa {i+1} / {len(pieces)}" if len(pieces)>1 else ("Rajataan…" if a or b>=0 else "Haetaan…"))
+        ext = "mp4" if fmt in ("gif","jpg") else fmt
+        if len(pieces)>1:
+            args[args.index("-o")+1] = str(sub / "part.%(ext)s").replace("%(","§(").replace("%","%%").replace("§(","%(")
+        ready = sub/"ready"
+        if not ready.exists():
+            command(base+args)
+        candidates = [p for p in sub.glob("*."+ext) if p.is_file() and p.stat().st_size>0]
+        if not candidates:
+            raise RuntimeError("Tiedostoa ei muodostunut. Tarkista ajat ja valittu laatu.")
+        files.append(max(candidates,key=lambda p:p.stat().st_size))
+        ready.touch()
+    ff = [ffmpeg,"-nostdin","-loglevel","error","-y"]
+    result = files[0]
+    if len(files)>1:
+        report("running","Yhdistetään…")
+        result = work / (job["key"]+"-kooste."+fmt)
+        command(ff+join_args(files,result))
+    elif fmt in ("gif","jpg"):
+        report("running","Muunnetaan…")
+        result = work / (files[0].stem+"."+fmt)
+        command(ff+["-i",str(files[0]),"-an"]+filters(fmt,job.get("width",540),job.get("fps",12))+[str(result)])
+    check()
+    if not result.stat().st_size:
+        raise RuntimeError("Tyhjä tulos. Tarkista ajoitus.")
+    if MOBILE:
+        return result
+    out.mkdir(parents=True,exist_ok=True)
+    return publish(result,out)
 
 
 def main():
     if WINDOWS:
         import msvcrt
-        for stream in (sys.stdin, sys.stdout):
-            msvcrt.setmode(stream.fileno(), os.O_BINARY)
-    job = read(sys.stdin.buffer)
+        for stream in (sys.stdin,sys.stdout):
+            msvcrt.setmode(stream.fileno(),os.O_BINARY)
+    stream = os.fdopen(os.dup(0),"rb",buffering=0)
+    job = json.loads(stream.readline()) if MOBILE else read(stream)
     if not job:
         return
-    cancel = threading.Event()
-
-    def control():
+    config = Path.home()/".fi.tube.app"
+    base = Path.cwd() if MOBILE else config / "work"
+    identifier = str(uuid.UUID(job["id"]))
+    work = base / identifier
+    if job.get("discard"):
+        shutil.rmtree(work,ignore_errors=True)
+        return report("cancel","Peruttu")
+    if not MOBILE and job.get("choose"):
+        import tkinter
+        from tkinter import filedialog
+        root = tkinter.Tk()
+        root.withdraw()
+        path = filedialog.askdirectory(mustexist=True)
+        root.destroy()
+        if path:
+            (config/"folder").write_text(path,encoding="utf-8")
+        return report("done",path)
+    control = []
+    def listen():
         try:
-            os.read(sys.stdin.fileno(), 4)
-        finally:
-            cancel.set()
-
-    threading.Thread(target=control, daemon=True).start()
+            msg = json.loads(stream.readline()) if MOBILE else read(stream)
+            control.append("paused" if msg and msg.get("pause") else "cancel")
+        except Exception:
+            control.append("cancel")
+    threading.Thread(target=listen,daemon=True).start()
     try:
-        tools = json.loads((Path.home() / ".fi.tube.app" / "paths.json").read_text(encoding="utf-8"))
-        execute(job, tools, Path.home() / "Downloads" / "Tube", cancel)
-    except Exception as exc:
-        report("error", str(exc)[:240])
+        if MOBILE:
+            bin_dir = Path(os.environ["TUBE_BIN"])
+            tools = {"ffmpeg":bin_dir/"libffmpeg.so","quickjs":bin_dir/"libqjs.so","yt-dlp":os.environ["TUBE_YT"]}
+            out = None
+        else:
+            tools = json.loads((config/"paths.json").read_text(encoding="utf-8"))
+            out = Path.home()/"Downloads"/"Tube"
+            if (config/"folder").exists():
+                out = Path((config/"folder").read_text(encoding="utf-8"))
+        result = execute(job,tools,out,control,work)
+        if isinstance(result,dict):
+            report("done","Valmis",100,preview=result)
+        else:
+            report("done",result.name,100,path=str(result))
+    except Interrupted as e:
+        report(str(e),"Tauolla" if str(e)=="paused" else "Peruttu")
+    except Exception as e:
+        report("error",diagnosis(str(e)))
+    finally:
+        if not MOBILE and "paused" not in control:
+            shutil.rmtree(work,ignore_errors=True)
 
 
 if __name__ == "__main__":
     main()
+

@@ -7,7 +7,8 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
+import android.provider.DocumentsContract
+import android.net.Uri
 import org.json.*
 import java.io.File
 import java.util.concurrent.Executors
@@ -15,8 +16,7 @@ import java.util.concurrent.Executors
 class Worker : Service() {
     private val pool = Executors.newSingleThreadExecutor()
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
-    private val profiles by lazy { JSONObject(assets.open("profiles.json").bufferedReader().use { it.readText() }) }
-    private val root by lazy { File(cacheDir,"work") }
+    private val root by lazy { File(noBackupFilesDir,"work") }
     @Volatile private var current = ""
     private var last = 0L
     override fun onBind(intent: Intent?) = null
@@ -24,7 +24,7 @@ class Worker : Service() {
         super.onCreate()
         Jobs.init(this)
         notifications.createNotificationChannel(NotificationChannel("tube","Tube", NotificationManager.IMPORTANCE_LOW))
-        pool.execute { root.deleteRecursively() }
+
     }
 
     private fun note(label: String, p: Int): Notification {
@@ -74,45 +74,55 @@ class Worker : Service() {
                 Jobs.set(id,"done","Ajan tasalla " + YoutubeDL.versionName(this).orEmpty(),100)
                 return
             }
-            check(dir.mkdirs())
-            val format = j.getString("format")
-            val start = j.getLong("start")
-            val end = j.getLong("end")
-            val section = start > 0 || end >= 0
-            val exact = section && j.optBoolean("exact")
-            val profile = if (format == "mp4" && exact) "avc" else format
-            val quality = j.getInt("quality").toString()
-            val args = mutableListOf<String>()
-            fun append(key: String) {
-                val a = profiles.getJSONArray(key)
-                for (i in 0 until a.length()) args.add(a.getString(i).replace("@", quality))
+            val tools = File(noBackupFilesDir,"engine").apply { mkdirs() }
+            for (name in listOf("host.py","profiles.json")) {
+                assets.open(name).use { input -> File(tools,name).outputStream().use { input.copyTo(it) } }
             }
-            append("base")
-            append(profile)
-            val stamp = if (section) " [" + start + "-" + (if (end < 0) "" else end.toString()) + "]" else ""
-            if (section) {
-                val until = if (end < 0) "inf" else (end / 1000.0).toString()
-                args.addAll(listOf("--download-sections", "*" + start / 1000.0 + "-" + until))
-                if (exact) args.add("--force-keyframes-at-cuts")
-                progress(id,"Rajataan…")
-            } else {
-                if (j.optBoolean("subs") && format in listOf("mp4","mkv")) append("subs")
-                if (j.optBoolean("meta")) args.add("--embed-metadata")
-                progress(id,"Haetaan…")
+            root.mkdirs()
+            val bin = applicationInfo.nativeLibraryDir
+            val base = File(noBackupFilesDir,YoutubeDL.baseName)
+            val home = File(base,"packages/python/usr").absolutePath
+            val pb = ProcessBuilder("$bin/libpython.so","-u",File(tools,"host.py").absolutePath)
+                .directory(root).redirectErrorStream(true)
+            pb.environment().apply {
+                put("LD_LIBRARY_PATH","$home/lib:$base/packages/ffmpeg/usr/lib")
+                put("SSL_CERT_FILE","$home/etc/tls/cert.pem")
+                put("PATH",(System.getenv("PATH") ?: "") + ":" + bin)
+                put("PYTHONHOME",home)
+                put("HOME",home)
+                put("PYTHONDONTWRITEBYTECODE","1")
+                put("TMPDIR",cacheDir.absolutePath)
+                put("TUBE_BIN",bin)
+                put("TUBE_YT",File(File(base,YoutubeDL.ytdlpDirName),YoutubeDL.ytdlpBin).absolutePath)
             }
-            args.addAll(listOf("-o", File(dir,"%(title).65B [%(id)s]" + stamp + ".%(ext)s").absolutePath))
-            val req = YoutubeDLRequest("https://www.youtube.com/watch?v=" + j.getString("key")).addCommands(args)
-            val percent = Regex("""\[download\]\s+(\d+(?:\.\d+)?)%""")
-            YoutubeDL.execute(req,id,false) { _, eta, line ->
-                val p = percent.find(line)?.groupValues?.get(1)?.toFloatOrNull()?.toInt()
-                if (p != null) {
-                    val left = if (eta in 1..86400) " · " + eta + " s" else ""
-                    progress(id,"Ladataan " + p + " %" + left,p)
-                } else if (line.startsWith("[Merger]") || line.startsWith("[ExtractAudio]")) progress(id,"Viimeistellään…")
-            }
+            val proc = pb.start()
+            var result: JSONObject? = null
+            var lastLine = ""
+            try {
+                proc.outputStream.write((j.toString()+"\n").toByteArray())
+                proc.outputStream.flush()
+                Jobs.attach(id,proc)
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        lastLine = line.take(200)
+                        val msg = runCatching { JSONObject(line) }.getOrNull()
+                        if (msg?.optString("state") == "running") {
+                            progress(id,msg.optString("detail"),msg.optInt("percent",-1))
+                        } else if (msg != null) result = msg
+                    }
+                }
+                proc.waitFor()
+            } finally { if (proc.isAlive) proc.destroyForcibly() }
             if (!Jobs.live(id)) return
-            val file = dir.listFiles()?.filter { it.isFile && it.extension == format && it.length() > 0 }
-                ?.maxByOrNull { it.length() } ?: error("Tiedostoa ei muodostunut.")
+            val reply = result ?: error(lastLine.ifBlank { "Moottori ei vastannut." })
+            if (reply.optString("state") != "done") error(reply.optString("detail"))
+            if (reply.has("preview")) {
+                Jobs.preview = reply.getJSONObject("preview").put("id",id).put("key",j.getString("key")).toString()
+                Jobs.set(id,"done","Valmis",100)
+                return
+            }
+            val file = File(reply.getString("path")).canonicalFile
+            require(file.path.startsWith(dir.canonicalPath + "/") && file.isFile && file.length() > 0)
             progress(id,"Tallennetaan…")
             publish(file,id)
         } catch (e: Exception) {
@@ -128,11 +138,13 @@ class Worker : Service() {
         } finally {
             if (power.isHeld) power.release()
             current = ""
-            dir.deleteRecursively()
+            if (!Jobs.finish(id)) dir.deleteRecursively()
         }
     }
 
     private fun publish(file: File, id: String) {
+        val raw = getSharedPreferences("settings",0).getString("folder",null)
+        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,file.name)
             put(MediaStore.MediaColumns.MIME_TYPE,MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension)
@@ -140,7 +152,11 @@ class Worker : Service() {
             put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS + "/Tube")
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }
-        val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values) ?: error("Tallennus epäonnistui.")
+        val uri = (if (raw != null) {
+            val tree = Uri.parse(raw)
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
+            DocumentsContract.createDocument(contentResolver,parent,type,file.name)
+        } else contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)) ?: error("Tarkista tallennuskansio.")
         var done = false
         try {
             file.inputStream().use { input ->
@@ -156,10 +172,10 @@ class Worker : Service() {
             if (!Jobs.live(id)) return
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING,0)
-            check(contentResolver.update(uri,values,null,null) > 0)
+            if (raw == null) check(contentResolver.update(uri,values,null,null) > 0)
             done = Jobs.set(id,"done",file.name,100,uri)
         } finally {
-            if (!done) contentResolver.delete(uri,null,null)
+            if (!done) { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }
         }
     }
 
