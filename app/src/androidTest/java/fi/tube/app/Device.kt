@@ -44,6 +44,10 @@ class Device {
                 screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"$fmt","exact":true,"quality":360,"start":500,"end":2500$parts}]""")
                 await(screen,fmt,false)
             }
+            screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","smart":true,"exact":true,"quality":4320,"start":250,"end":3250}]""")
+            await(screen,"mp4",false)
+            screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"preview","play":true,"quality":360,"start":500,"end":-1}]""")
+            await(screen,"preview",false)
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
@@ -80,6 +84,13 @@ class Device {
                 error(reason)
             }
             if (state=="done") {
+                if (fmt=="preview") {
+                    val data = org.json.JSONObject(Jobs.preview)
+                    check(data.getString("clip").length in 2000..950000 && data.getDouble("rate")>0)
+                    Log.i("DeviceCheck","preview "+data.getDouble("rate"))
+                    Jobs.clear()
+                    return
+                }
                 if (fmt=="update") {
                     Log.i("DeviceCheck",row.optString("detail"))
                     Jobs.clear()
@@ -92,6 +103,8 @@ class Device {
                         try {
                             reader.setDataSource(screen,uri)
                             check(row.getString("detail").startsWith("Kelaus testattu"))
+                            Log.i("DeviceCheck",row.getString("detail"))
+                            if (row.optBoolean("smart")) check(row.getString("detail").contains("kuvaa kopioitu"))
                             for (time in listOf(300000L,1500000L,2600000L)) {
                                 checkNotNull(reader.getFrameAtTime(time,android.media.MediaMetadataRetriever.OPTION_CLOSEST)).recycle()
                             }

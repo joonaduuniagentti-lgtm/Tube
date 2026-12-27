@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id)
 const mobile = !!window.Tube
 const {range,parse,time} = Core
-const fields = ["format","quality","policy","exact","meta","subs","merge","mute","width","fps"]
+const fields = ["format","quality","policy","smart","codec","hardware","exact","meta","subs","merge","mute","width","fps"]
 const cuts = () => [...$('rows').children]
 let clipping = false
 let lastList = ''
@@ -37,7 +37,7 @@ function estimate() {
     const target=Number($('quality').value)
     const rates=(media?.rates||[]).filter(([h])=>h<=target)
     const best=rates.sort(([a,x],[b,y])=>b-a||y-x)[0]
-    const videoRate=best?.[1]||({360:700,480:1200,720:2500,1080:5000,1440:9500,2160:18000})[target]
+    const videoRate=best?.[1]||({360:700,480:1200,720:2500,1080:5000,1440:9500,2160:18000,4320:50000})[target]
     const kbps=({mp3:245,m4a:130,opus:135,gif:Number($('width').value)**2*Number($('fps').value)*0.0015})[format()] ||
       videoRate + (format()==='mp4' && $('mute').checked ? 0 : 135)
     const size=kbps*seconds/8000
@@ -51,7 +51,11 @@ function draw() {
   $('position').textContent=time(now)
   const {offset,span,columns,rows,fps}=media
   const ready=sheet?.naturalWidth>0
-  const inSheet=t=>ready && t>=offset && t<offset+span
+  const playing=inside(now)
+  $('film').hidden=!playing
+  $('prev').disabled=$('next').disabled=!playing
+  $('watch').textContent=playing ? (film.paused?'▶  Toista':'Ⅱ  Tauko') : '▶  Hae 6 s esikatselu'
+  const inSheet=t=>!playing && ready && t>=offset && t<offset+span
   function picture(context,t,x,y,w,h) {
     if (!inSheet(t)) return
     const frame=Math.min(columns*rows-1,Math.floor((t-offset)*fps/1000))
@@ -67,6 +71,7 @@ function draw() {
     picture(ctx,now,(640-w)/2,(360-h)/2,w,h)
   }
   $('caption').textContent=!inSheet(now)?'Hae esikatselu valitusta kohdasta.':fps?'Esikatselukuva on suuntaa antava.':'Kansikuva • esikatseluruutuja ei saatavilla'
+  if (playing) $('caption').textContent='Äänetön esikatselu · '+media.rate+' kuvaa/s'
   const rail=$('rail').getContext('2d')
   rail.fillStyle='#283541'
   rail.fillRect(0,0,880,92)
@@ -80,11 +85,66 @@ function draw() {
     })
   } catch {}
 }
+const warning = message => { $('error').textContent = message || '' }
+const guard = fn => async () => {
+  try { warning(); await fn() } catch (e) { if ($('settings').open) $('settings').close(); warning(e.message) }
+}
+const film=$('film')
+const inside=ms=>media?.clip && film.readyState>=1 && ms>=media.origin && ms<media.origin+film.duration*1000
+function clearFilm() {
+  film.pause()
+  if (film.src) {
+    URL.revokeObjectURL(film.src)
+    film.removeAttribute('src')
+    film.load()
+  }
+  film.hidden=true
+}
+function jump(ms) {
+  film.pause()
+  $('seek').value=Math.round(ms)
+  if (inside(Number($('seek').value))) film.currentTime=($('seek').value-media.origin)/1000
+  draw()
+}
+function step(n) {
+  if (!media?.clip) return
+  const i=Math.round(($('seek').value-media.origin)*media.rate/1000)
+  const target=media.origin+Math.max(0,i+n)*1000/media.rate
+  if (inside(target)) jump(target)
+}
+function follow() {
+  if (film.paused || !media?.clip) return
+  $('seek').value=media.origin+Math.round(film.currentTime*1000)
+  draw()
+  requestAnimationFrame(follow)
+}
+film.onplay=follow
+film.onpause=draw
+film.onended=()=>jump(media.origin)
+film.onerror=()=>{ if (film.hasAttribute('src')) warning('Esikatselun toisto ei onnistunut tällä laitteella.') }
+film.onloadedmetadata=()=>{ if (media?.clip) jump(media.origin) }
+$('prev').onclick=()=>step(-1)
+$('next').onclick=()=>step(1)
+$('watch').onclick=guard(async()=>{
+  if (inside(Number($('seek').value))) {
+    if (film.paused) await film.play()
+    else film.pause()
+    return
+  }
+  await send('submit',[{...spec({start:Number($('seek').value),end:-1}),format:'preview',play:true}])
+})
 function loadMedia(data) {
   if (!data || data.key!==activeKey || previewId===data.id) return
   previewId=data.id
+  clearFilm()
+  const keep=data.clip && media?.key===data.key
+  if (keep) for (const key of ['offset','span','columns','rows','fps']) data[key]=media[key]
+  else sheet=null
   media=data
-  sheet=null
+  if (data.clip) {
+    const bytes=Uint8Array.from(atob(data.clip),ch=>ch.charCodeAt(0))
+    film.src=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}))
+  }
   $('title').textContent=data.title
   $('studio').hidden=!data.duration
   $('duration').textContent=time(data.duration)
@@ -97,6 +157,7 @@ function loadMedia(data) {
   draw()
 }
 function resetMedia() {
+  clearFilm()
   $('studio').hidden=true
   $('title').textContent=''
   $('seek').max=359999999
@@ -109,10 +170,6 @@ function selectRow(row) {
   draw()
 }
 
-const warning = message => { $('error').textContent = message || '' }
-const guard = fn => async () => {
-  try { warning(); await fn() } catch (e) { if ($('settings').open) $('settings').close(); warning(e.message) }
-}
 function settings(save) {
   try {
     for (const id of fields) {
@@ -144,7 +201,14 @@ function refresh() {
   $('captions').hidden = !video
   $('policyLine').hidden = !video
   const exact=clipping && $('exact').checked
-  $('policyHint').textContent=exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
+  const compatible=$('policy').value==='compatible'
+  $('codecLine').hidden=compatible
+  const codec=compatible ? 'source' : $('codec').value
+  $('smartLine').hidden=!video || !exact || codec!=='source'
+  const smart=!$('smartLine').hidden && $('smart').checked
+  $('codecHint').textContent=codec==='hdr' ? 'Vaatii HDR-lähteen. Käytä koko videota tai nopeaa rajausta.' :
+    codec!=='source' ? 'Muunnetaan tarvittaessa. Koodaus voi kestää pitkään ja edellyttää laitetukea.' : ''
+  $('policyHint').textContent=smart ? 'Kopioi ehjät H.264-jaksot ja pakkaa reunat. Tarvittaessa pakkaa koko leikkeen.' : exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({
     auto:'Suosii H.264:ää, jos sitä on saatavilla parhaalla sallitulla tarkkuudella.',
     quality:'Säilyttää valitun lähteen kuvan ja äänen ilman uutta pakkausta.',
     compatible:'H.264 ja AAC. Muuntaa tarvittaessa, mikä vie aikaa ja voi hieman heikentää laatua.'
@@ -155,6 +219,7 @@ function refresh() {
   $('hint').textContent = !$('exact').checked ? 'Nopea tila voi aloittaa hieman ennen valittua kohtaa.'
     : 'Tarkka rajaus voi viedä aikaa.'
   $('action').textContent = !clipping ? 'Lataa' : cuts().length > 1 ? 'Lataa ' + cuts().length + ' leikettä' : 'Lataa leike'
+  if (smart) $('hint').textContent='Älyleikkaus lataa koko lähdevideon. Varaa tilaa myös väliaikaisille tiedostoille.'
   if (gif) $('hint').textContent='Valitse 0,1–30 sekunnin väli. Yksi GIF jokaista väliä kohti.'
   if (joined()) $('action').textContent='Yhdistä ja lataa'
   if (still) $('action').textContent='Tallenna kuva'
@@ -249,7 +314,8 @@ async function send(action, value) {
 }
 function spec(r) {
   return {key:parse($('source').value).key,format:$('format').value,quality:Number($('quality').value),
-    policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
+    smart:!$('smartLine').hidden && $('smart').checked,hardware:$('hardware').checked,
+    codec:$('codecLine').hidden ? 'source' : $('codec').value,policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
     meta:$('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
 }
 function display(rows) {
@@ -259,6 +325,7 @@ function display(rows) {
   rows=rows.filter(j=>j.format!=='preview'||j.state!=='done')
   $('jobs').hidden = !rows.length
   $('inspect').disabled=rows.some(j=>j.format==='preview' && ['running','queue'].includes(j.state))
+  $('watch').disabled=$('inspect').disabled
   $('inspect').textContent=$('inspect').disabled?'Haetaan…':'Hae esikatselu'
   $('list').replaceChildren()
   for (const job of rows) {
@@ -315,6 +382,8 @@ function display(rows) {
 }
 $('go').onclick = guard(async()=>{
   parse($('source').value)
+  if (['mp4','mkv'].includes(format()) && clipping && $('exact').checked && !$('codecLine').hidden && $('codec').value==='hdr')
+    throw Error('Poista tarkka leikkaus käytöstä, jotta HDR säilyy.')
   const selected=ranges()
   for (const r of selected) {
     if (clipping && !r.start && r.end<0) throw Error('Anna alku tai loppu.')
@@ -406,10 +475,11 @@ $('inspect').onclick=guard(async()=>{
   const seconds=Number($('seek').value) || 0
   await send('submit',[{...spec({start:seconds,end:-1}),format:'preview'}])
 })
-$('seek').oninput=draw
-$('backward').onclick=()=>{ $('seek').value=Number($('seek').value)-1000; draw() }
-$('forward').onclick=()=>{ $('seek').value=Number($('seek').value)+1000; draw() }
+$('seek').oninput=()=>jump(Number($('seek').value))
+$('backward').onclick=()=>jump(Number($('seek').value)-1000)
+$('forward').onclick=()=>jump(Number($('seek').value)+1000)
 function mark(index) {
+  film.pause()
   if (format()==='jpg') {
     $('frame').value=time(Number($('seek').value))
     return

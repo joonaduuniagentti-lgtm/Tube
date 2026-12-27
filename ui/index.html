@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; media-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Tube</title>
 <link rel="stylesheet" href="style.css">
 <script src="core.js" defer></script>
 <script src="panel.js" defer></script>
 </head>
 <body>
-<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>2.1</small></h1>
-<div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset">Asetukset</button></div></header>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>3.0</small></h1>
+<div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button></div></header>
 <dialog id="settings">
 <div class="bar"><h2>Asetukset</h2><button id="close">Sulje</button></div>
 <p>Tallennuskansio</p><small id="destination"></small>
@@ -36,15 +36,23 @@
 <button id="pick">Valitse video</button>
 </dialog>
 <main>
-<div class="bar"><label for="source">Linkki</label><button id="repair">Korjaa video</button></div>
+<section class="sourcecard">
+<div class="bar"><label for="source">Videolinkki</label><button id="repair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 6M4 4v6h6M10 9l5 3-5 3z"/></svg>Korjaa video</button></div>
 <div class="field"><input type="url" autocomplete="off" spellcheck="false" id="source" placeholder="Liitä tai jaa linkki"><button id="reset" aria-label="Tyhjennä linkki">×</button></div>
 <div class="bar"><small id="title"></small><button id="inspect">Hae esikatselu</button></div>
 <section id="studio" hidden>
+<video id="film" hidden playsinline muted preload="auto" aria-label="Äänetön esikatselu"></video>
 <canvas id="screen" width="640" height="360" aria-label="Esikatselu"></canvas>
 <div class="bar"><b id="position"></b><small id="duration"></small></div>
 <div class="rail"><canvas id="rail" width="880" height="92"></canvas><input id="seek" type="range" min="0" max="1" value="0" step="1" aria-label="Aikajana"></div>
+<div id="transport" class="bar">
+<button id="watch">▶  Hae 6 s esikatselu</button>
+<button id="prev" disabled aria-label="Edellinen kuva">−1 kuva</button>
+<button id="next" disabled aria-label="Seuraava kuva">+1 kuva</button>
+</div>
 <div class="bar"><button id="backward">−1 s</button><button id="markIn">Aseta alku</button><button id="markOut">Aseta loppu</button><button id="forward">+1 s</button></div>
 <small id="caption"></small>
+</section>
 </section>
 <div class="modes"><button id="full" aria-pressed="true">Koko video</button><button id="clip" aria-pressed="false">Rajaa aika</button></div>
 <section id="cuts" hidden>
@@ -53,13 +61,15 @@
 <button id="add">＋ Lisää väli</button>
 <label class="option" id="mergeLine"><input type="checkbox" id="merge">Yhdistä tässä järjestyksessä</label>
 <label class="option"><input id="exact" type="checkbox" checked>Tarkka leikkaus</label>
+<label class="option" id="smartLine"><input id="smart" type="checkbox">Älyleikkaus</label>
 <small id="hint"></small>
 </section>
+<section class="output">
 <div class="bar profiles"><select id="profiles" aria-label="Profiilit"><option value="">Omat profiilit</option></select><button id="save">Tallenna</button><button id="delete" hidden>Poista</button></div>
 <div id="new" class="bar" hidden><input id="name" maxlength="24" placeholder="Profiilin nimi"><button id="confirm">Lisää</button></div>
 <div class="pair">
 <label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option><option value="gif">GIF</option><option value="jpg">JPG · kuva</option></select></label>
-<label id="limit">Enimmäislaatu<select id="quality"><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
+<label id="limit">Enimmäislaatu<select id="quality"><option value="4320">8K · 4320p</option><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
 </div>
 <div id="policyLine">
 <label>Tallennustapa<select id="policy" aria-describedby="policyHint">
@@ -68,6 +78,11 @@
 <option value="compatible">Paras yhteensopivuus</option>
 </select></label>
 <small id="policyHint"></small>
+<label id="codecLine">Kuvan muoto<select id="codec">
+<option value="source">Automaattinen</option><option value="hdr">HDR · säilytä alkuperäinen</option>
+<option value="hevc">HEVC · H.265</option><option value="av1">AV1</option></select></label>
+<small id="codecHint"></small>
+<label class="option"><input id="hardware" type="checkbox" checked>Käytä laitteistokiihdytystä, jos mahdollista</label>
 </div>
 <div class="pair" id="gif" hidden>
 <label>Leveys<select id="width"><option>320</option><option selected>540</option><option>720</option></select></label>
@@ -79,6 +94,7 @@
 <label class="option"><input type="checkbox" id="meta" checked>Liitä metatiedot ja luvut</label>
 <label class="option" id="captions"><input type="checkbox" id="subs">Upota tekstitykset · FI / EN</label>
 </details>
+</section>
 <small id="estimate"></small>
 <div id="error" role="alert"></div>
 <button id="go"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="action">Lataa</span></button>

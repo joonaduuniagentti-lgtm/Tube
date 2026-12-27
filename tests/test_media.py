@@ -46,6 +46,11 @@ class Media(unittest.TestCase):
                 return values
             job = dict(key="Ab_01234-56",quality=720,start=500,end=2500,exact=True)
             with patch.object(host,"arguments",args),patch.object(host,"report"):
+                smart=host.execute(dict(job,format="mp4",smart=True,start=250,end=3250),tools,path/"out",[],path/"smart")
+                self.assertTrue(smart.stat().st_size>100)
+                preview=host.execute(dict(job,format="preview",play=True),tools,path/"out",[],path/"preview")
+                self.assertEqual(preview["rate"],24)
+                self.assertTrue(2000<len(preview["clip"])<950000)
                 for fmt in ["gif","jpg","mp4"]:
                     spec = dict(job,format=fmt)
                     if fmt=="mp4":
@@ -61,19 +66,24 @@ class Media(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"),"CI")
     def test_choice(self):
         import yt_dlp
-        def choose(policy,limit):
+        def choose(policy,limit,codec="source"):
             args=host.arguments(dict(key="Ab_01234-56",format="mp4",quality=limit,
-                                     start=0,end=-1,policy=policy),Path("."))
+                                     start=0,end=-1,policy=policy,codec=codec),Path("."))
             params=yt_dlp.parse_options(args).ydl_opts
             formats=[dict(format_id=name,width=h*16//9,height=h,vcodec=c,acodec="none",ext="mp4",
                           url="https://example.invalid/"+name) for name,h,c in
                      [("avc",1080,"avc1.640028"),("av1",1080,"av01.0.08M.08"),("vp9",2160,"vp9")]]
+            if limit==4320:
+                formats.append(dict(format_id="hdr",vcodec="av01.0.08M.08",acodec="none",height=4320,width=7680,
+                                    dynamic_range="HDR10",ext="mp4",url="https://example.invalid/hdr"))
             formats.append(dict(format_id="audio",vcodec="none",acodec="mp4a.40.2",ext="m4a",
                                 url="https://example.invalid/a"))
             with yt_dlp.YoutubeDL(dict(params,quiet=True)) as engine:
                 result=engine.process_ie_result(dict(id="sample",title="sample",formats=formats,
                     extractor="test",extractor_key="Test",webpage_url="https://example.invalid/"),download=False)
                 return result["requested_formats"][0]["format_id"]
+        self.assertEqual(choose("auto",4320,"hdr"),"hdr")
+        self.assertEqual(choose("auto",1080,"av1"),"av1")
         self.assertEqual(choose("auto",1080),"avc")
         self.assertEqual(choose("quality",1080),"av1")
         for mode in host.media.POLICIES:

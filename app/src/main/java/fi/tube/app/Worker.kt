@@ -129,6 +129,7 @@ class Worker : Service() {
                         val msg = runCatching { JSONObject(line) }.getOrNull()
                         if (msg?.optString("state") == "running") {
                             progress(id,msg.optString("detail"),msg.optInt("percent",-1))
+                            if (msg.has("hardware")) Codec.encode(dir,msg,pb.environment(),id)
                         } else if (msg != null) result = msg
                     }
                 }
@@ -150,7 +151,7 @@ class Worker : Service() {
             val file = File(reply.getString("path")).canonicalFile
             require(file.path.startsWith(dir.canonicalPath + "/") && file.isFile && file.length() > 0)
             progress(id,"Tallennetaan…")
-            publish(file,id,reply.optBoolean("checked"))
+            publish(file,id,reply.optBoolean("checked"),reply.optString("notes"))
         } catch (e: Exception) {
             val message = if (j.optString("format")=="repair" && (e is SecurityException || e is java.io.FileNotFoundException))
                 "Tiedoston käyttöoikeus puuttuu. Valitse video uudelleen." else e.message.orEmpty()
@@ -169,7 +170,7 @@ class Worker : Service() {
         }
     }
 
-    private fun publish(file: File, id: String, checked: Boolean) {
+    private fun publish(file: File, id: String, checked: Boolean, notes: String) {
         val raw = getSharedPreferences("settings",0).getString("folder",null)
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
         val values = ContentValues().apply {
@@ -200,7 +201,7 @@ class Worker : Service() {
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING,0)
             if (raw == null) check(contentResolver.update(uri,values,null,null) > 0)
-            val detail = if (checked) "Kelaus testattu · " + file.name else file.name
+            val detail = if (checked) listOf("Kelaus testattu",notes,file.name).filter { it.isNotBlank() }.joinToString(" · ") else file.name
             done = Jobs.set(id,"done",detail,100,uri)
         } finally {
             if (!done) { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }

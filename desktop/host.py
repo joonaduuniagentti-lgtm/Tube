@@ -55,7 +55,7 @@ def arguments(job, folder):
     start, end = job["start"], job["end"]
     if not re.fullmatch(r"[a-zA-Z0-9_-]{11}", key):
         raise ValueError("Tarkista linkki.")
-    if fmt not in ("mp4", "mkv", "mp3", "m4a", "opus", "gif", "jpg", "preview") or quality not in (360, 480, 720, 1080, 1440, 2160):
+    if fmt not in ("mp4", "mkv", "mp3", "m4a", "opus", "gif", "jpg", "preview") or quality not in (360, 480, 720, 1080, 1440, 2160, 4320):
         raise ValueError("Tarkista asetukset.")
     if not (type(start) is int and type(end) is int and 0 <= start < 360000000 and
             (end == -1 or start < end < 360000000)):
@@ -72,6 +72,18 @@ def arguments(job, folder):
     args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     if profile in ("mp4","mkv","silent"):
         args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
+    if fmt in ("mp4","mkv"):
+        codec = job.get("codec","source")
+        if codec not in ("source","av1","hevc","hdr"):
+            raise ValueError("Tarkista koodekki.")
+        if codec=="hdr":
+            if exact or job.get("policy")=="compatible" or job.get("smart"):
+                raise ValueError("HDR vaatii alkuperäisen kuvan ja nopean rajauksen.")
+            i = args.index("-f")+1
+            args[i] = args[i].replace("[height","[dynamic_range~='^(HDR|HLG|DV)'][height")
+        elif codec!="source":
+            name = "av01" if codec=="av1" else "hevc"
+            args[args.index("-S")+1] = "height,width,vcodec:"+name+",quality,fps,br"
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
@@ -237,7 +249,7 @@ def execute(job, tools, out, control, work):
     def check():
         if control:
             raise Interrupted(control[0])
-    def command(cmd, capture=False, trace=False):
+    def command(cmd, capture=False, trace=False, feed=None):
         check()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
@@ -255,6 +267,7 @@ def execute(job, tools, out, control, work):
         lines = []
         try:
             for line in proc.stdout:
+                if feed: feed(line)
                 if trace and len(lines)<128 and (
                         re.match(r"^\s*(Duration:|Stream #0:|Stream mapping:|#tb|0,)",line)
                         or re.search(r"timestamps are unset|monoton|invalid dts|corrupt input",line,re.I)):
@@ -284,6 +297,29 @@ def execute(job, tools, out, control, work):
     ff = [ffmpeg,"-nostdin","-loglevel","error","-y"]
     mode = job.get("policy","auto")
     fmt = job["format"]
+    def accelerate(source,video,codec):
+        if not MOBILE:
+            return
+        target = work/"accelerated.mp4"
+        ready = work/"hw.done"
+        ready.unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+        fps = re.search(r"([0-9.]+) fps",video)
+        if not fps:
+            return
+        report("running","Kokeillaan laitteistokiihdytystä…",hardware=codec,file=str(source),rate=float(fps[1]))
+        while not ready.exists():
+            check()
+            time.sleep(.15)
+        if ready.read_text() in ("GPU","CPU") and target.is_file():
+            return target
+
+    def finish(source,target,repair=False):
+        result = media.finish(source,target,mode,ff,command,report,repair,
+            codec=job.get("codec","source"),hardware=job.get("hardware",True),
+            accelerate=accelerate if MOBILE else None,stats=job)
+        return result
+
     if fmt=="repair":
         if MOBILE:
             source = work / "input.media"
@@ -311,7 +347,7 @@ def execute(job, tools, out, control, work):
             raise ValueError("Valitse tiedosto uudelleen.")
         name = "Tube-" + job["id"][:8] if MOBILE else source.stem[:48]
         target = work/"final"/(name+"-korjattu.mp4")
-        result = media.finish(source,target,mode,ff,command,report,True)
+        result = finish(source,target,True)
         check()
         if MOBILE:
             return result
@@ -325,10 +361,45 @@ def execute(job, tools, out, control, work):
         report("running","Haetaan aikajanaa…")
         info = command(base+["--ignore-config","--no-playlist","--skip-download","--dump-single-json",
             "--ignore-no-formats-error","--socket-timeout","15","--retries","2",
-            "https://www.youtube.com/watch?v="+job["key"]],True)
+            arguments(job,work)[-1]],True)
         data = inspect_video(info,job["start"])
+        if job.get("play"):
+            start = job["start"]
+            end = min(start+6000,data["duration"] or start+6000)
+            if end<=start:
+                raise ValueError("Valitse aikaisempi aloituskohta.")
+            report("running","Valmistellaan esikatselua…")
+            spec = dict(job,format="mp4",quality=360,mute=True,exact=True,end=end,policy="auto",codec="source",smart=False)
+            command(base+arguments(spec,work))
+            clip = next(work.glob("*.mp4"),None)
+            if not clip:
+                raise RuntimeError("Esikatselua ei saatu.")
+            length,video,_,_ = media.probe(ff,clip,command)
+            fps = re.search(r"([\d.]+) fps",video)
+            sample = work/"preview.mp4"
+            command(ff+media.inputs(clip)+["-map","0:V:0","-t","6","-vf","scale=480:-2","-c:v","libx264",
+                "-pix_fmt","yuv420p","-preset","veryfast","-b:v","520k","-maxrate","620k","-bufsize","620k",
+                "-g","12","-movflags","+faststart",str(sample)])
+            if sample.stat().st_size>690000:
+                raise RuntimeError("Esikatselu on liian suuri.")
+            data.pop("image",None)
+            data.update(clip=base64.b64encode(sample.read_bytes()).decode(),origin=start,
+                        rate=float(fps[1]) if fps else 30)
+
         check()
         return data
+    smart = job.get("smart") and fmt in ("mp4","mkv") and job.get("exact") and (job["start"] or job["end"]!=-1)
+    if smart:
+        if job.get("codec","source")!="source":
+            raise ValueError("Valitse alkuperäinen koodekki älyleikkaukseen.")
+        folder = work/"source"
+        folder.mkdir(exist_ok=True)
+        report("running","Haetaan koko lähde älyleikkausta varten…")
+        command(base+arguments(dict(job,start=0,end=-1,meta=False,subs=False),folder))
+        original = next(folder.glob("*."+fmt),None)
+        if original is None:
+            raise RuntimeError("Videota ei saatu.")
+        job["copied"] = 0
     files = []
     for i, piece in enumerate(pieces):
         check()
@@ -344,6 +415,11 @@ def execute(job, tools, out, control, work):
         ext = "mp4" if fmt in ("gif","jpg") else fmt
         if len(pieces)>1:
             args[args.index("-o")+1] = str(sub).replace("%","%%") + os.sep + "part.%(ext)s"
+        if smart:
+            cutfile = sub/("part."+fmt)
+            job["copied"] += media.cut(ff,original,cutfile,a,b,command,report)
+            files.append(cutfile)
+            continue
         ready = sub/"ready"
         if not ready.exists():
             for previous in sub.iterdir():
@@ -368,7 +444,7 @@ def execute(job, tools, out, control, work):
     if not result.stat().st_size:
         raise RuntimeError("Tyhjä tulos. Tarkista ajoitus.")
     if fmt in ("mp4","mkv"):
-        result = media.finish(result,work/"final"/result.name,mode,ff,command,report)
+        result = finish(result,work/"final"/result.name)
         check()
     if job.get("verify"):
         command(ff+["-xerror","-i",str(result),"-map","0:v:0","-frames:v","5","-f","null","-"])
@@ -444,7 +520,12 @@ def main():
             report("done","Valmis",100,preview=result)
         else:
             checked = job["format"] in ("mp4","mkv","repair")
-            report("done",result.name,100,path=str(result),checked=checked)
+            notes = []
+            if "copied" in job:
+                notes.append(str(job["copied"])+" kuvaa kopioitu" if job["copied"] else "Tarkka leikkaus")
+            if job.get("engine"):
+                notes.append(job["engine"])
+            report("done",result.name,100,path=str(result),checked=checked,notes=" · ".join(notes))
     except Interrupted as e:
         report(str(e),"Tauolla" if str(e)=="paused" else "Peruttu")
     except Exception as e:
@@ -456,4 +537,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

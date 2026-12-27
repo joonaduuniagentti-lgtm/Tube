@@ -73,49 +73,196 @@ def check_seek(ff, path, seconds, command):
             raise RuntimeError("Kelaustesti palautti väärän aikaleiman.")
 
 
-def finish(source, output, mode, ff, command, report, repair=False):
-    if mode not in POLICIES or output.suffix not in (".mp4",".mkv"):
+def encoders(codec,hardware,desktop):
+    if hardware and desktop:
+        for api in ("nvenc","qsv","videotoolbox","amf"):
+            options = {"nvenc":["-cq","18"],"qsv":["-global_quality","18"],
+                       "videotoolbox":["-q:v","75","-allow_sw","0"],
+                       "amf":["-qp_i","18","-qp_p","19"]}[api]
+            yield api, ["-c:v",codec+"_"+api,*options,"-force_key_frames","expr:gte(t,n_forced*1.9)"]
+    if codec=="h264":
+        yield "CPU", ENCODE
+    else:
+        flags = ["-c:v","libx265","-preset","fast","-crf","20"] if codec=="hevc" else [
+                 "-c:v","libaom-av1","-cpu-used","7","-crf","23","-b:v","0","-row-mt","1"]
+        yield "CPU",flags+["-force_key_frames","expr:gte(t,n_forced*1.9)","-pix_fmt","yuv420p"]
+
+
+def finish(source, output, mode, ff, command, report, repair=False, codec="source", hardware=True,
+           accelerate=None, stats=None):
+    if mode not in POLICIES or output.suffix not in (".mp4",".mkv") or codec not in ("source","hdr","av1","hevc"):
         raise ValueError("Tarkista tiedostomuoto.")
     report("running","Tarkistetaan videoraitaa…")
     duration,video,audio,_ = probe(ff,source,command)
-    h264 = "Video: h264 " in video and re.search(r"\byuv420p\b",video) is not None
     compatible = mode=="compatible"
-    convert = compatible and (not h264 or repair)
+    if compatible and codec!="source":
+        raise ValueError("Yhteensopivuustila käyttää H.264-muotoa.")
+    hdr = re.search("smpte2084|arib-std-b67",video)
+    if codec=="hdr" and not hdr:
+        raise RuntimeError("HDR-raitaa ei löytynyt tällä tarkkuudella.")
+    wanted = "h264" if compatible else codec if codec in ("av1","hevc") else None
+    convert = wanted and ("Video: "+wanted+" " not in video or
+                          (compatible and (repair or not re.search(r"\byuv420p\b",video))))
     output.parent.mkdir(exist_ok=True,parents=True)
     if output.resolve()==source.resolve():
         raise ValueError("Valitse uusi tiedosto.")
-    for attempt in range(2):
-        label = "Muunnetaan H.264-muotoon…" if convert else "Päivitetään indeksi…"
-        report("running",label)
-        cmd = ff+["-fflags","+genpts"]+inputs(source)+["-map","0:V:0","-map","0:a?","-map","0:s?",
-            "-map_metadata","0","-map_chapters","0"]
-        cmd += ENCODE if convert else ["-c:v","copy"]
-        if compatible and any(codec!="aac" for codec in audio):
+    def choices():
+        if not convert:
+            yield "copy",["-c:v","copy"],None
+        if not wanted or (not convert and not compatible):
+            return
+        if hdr:
+            raise RuntimeError("Säilytä HDR valitsemalla alkuperäinen koodekki.")
+        if hardware and accelerate:
+            accelerated = accelerate(source,video,wanted)
+            if accelerated:
+                yield "MediaCodec",["-c:v","copy"],accelerated
+        for name,flags in encoders(wanted,hardware,accelerate is None):
+            yield name,flags,None
+    error = None
+    for name,flags,other in choices():
+        report("running","Päivitetään indeksi…" if name=="copy" else "Muunnetaan · "+name)
+        cmd = ff+["-fflags","+genpts"]+inputs(source)
+        if other:
+            cmd += inputs(other)
+        cmd += ["-map","1:V:0" if other else "0:V:0","-map","0:a?","-map","0:s?",
+                "-map_metadata","0","-map_chapters","0"]+flags
+        if compatible and any(c!="aac" for c in audio):
             cmd += ["-c:a","aac","-b:a","192k","-ac","2"]
         else:
             cmd += ["-c:a","copy"]
         if output.suffix==".mp4":
             cmd += ["-movflags","+faststart","-c:s","mov_text" if repair and compatible else "copy"]
+            if wanted=="hevc":
+                cmd += ["-tag:v","hvc1"]
         else:
             cmd += ["-c:s","copy"]
         try:
             command(cmd+[str(output)])
-            report("running","Testataan kelausta kolmesta kohdasta…")
+            report("running","Tarkistetaan kuva, ääni, ajoitus ja kelaus…")
             seconds,v,a,bad = probe(ff,output,command,True)
             if seconds<=0 or bad or len(a)!=len(audio):
                 raise RuntimeError("Videon aikaleimat tai ääniraidat eivät täsmää.")
             if duration and abs(seconds-duration)>max(1,duration*.002):
                 raise RuntimeError("Videon kesto muuttui odottamatta.")
-            if compatible and ("Video: h264 " not in v or any(c!="aac" for c in a)):
+            if (wanted and "Video: "+wanted+" " not in v) or (compatible and any(c!="aac" for c in a)):
                 raise RuntimeError("Videon muoto ei vastaa valintaa.")
+            if codec=="hdr" and hdr[0] not in v:
+                raise RuntimeError("HDR-tiedot eivät säilyneet.")
             if output.suffix==".mp4" and not layout(output):
                 raise RuntimeError("MP4-indeksi ei ole tiedoston alussa.")
-            check_seek(ff,output,seconds,command)
+            audit(ff,output,command,seconds,len(a))
+            if stats is not None:
+                stats["engine"] = v.split("Video: ")[1].split()[0].upper() + ("" if name=="copy" else " · "+name)
             return output
         except RuntimeError as err:
-            if attempt==0 and compatible and not convert:
-                convert=True
+            error = err
+    raise RuntimeError(str(error)[:140] + (" Kokeile yhteensopivuustilaa." if not compatible else ""))
+
+
+class Timeline:
+    def __init__(self):
+        self.tracks = {}
+        self.keys = []
+        self.frames = 0
+        self.step = self.delay = self.gap = 0
+        self.constant = True
+
+    def feed(self,line):
+        match = re.match(r"#tb (\d+): (\d+)/(\d+)",line)
+        if match:
+            self.tracks[int(match[1])] = [int(match[2])/int(match[3]),None,None]
+        if not line[:1].isdigit() or "," not in line:
+            return
+        i,dts,pts,length = map(int,line.split(",",4)[:4])
+        track = self.tracks[i]
+        t = pts*track[0]
+        if track[1] is None:
+            track[1] = t
+            track[2] = t
+        track[1] = min(track[1],t)
+        self.gap = max(self.gap,t-track[2])
+        track[2] = max(track[2],t+length*track[0])
+        if i==0:
+            if not self.frames:
+                self.step = length*track[0]
+                self.delay = pts-dts
+            self.constant &= length>0 and abs(length*track[0]-self.step)<1e-6
+            if "F=" not in line:
+                self.keys.append((t,self.frames))
+            self.frames += 1
+
+    def verify(self,seconds,audio):
+        if not self.frames or len(self.tracks)!=audio+1 or any(v[1] is None for v in self.tracks.values()):
+            raise RuntimeError("Videosta tai äänestä puuttuu dataa.")
+        _,start,end = self.tracks[0]
+        if abs(end-seconds)>max(.6,2*self.step) or self.gap>max(1,6*self.step):
+            raise RuntimeError("Videon aikajanassa on katkos.")
+        for i in range(1,len(self.tracks)):
+            _,a,b = self.tracks[i]
+            if max(abs(a-start),abs(b-end))>max(.25,self.step*2):
+                raise RuntimeError("Kuvan ja äänen aikaleimat poikkeavat toisistaan.")
+
+
+def timeline(ff,path,command):
+    clock = Timeline()
+    command(ff+inputs(path)+["-map","0:V:0","-map","0:a?","-c","copy","-f","framecrc","-"],feed=clock.feed)
+    return clock
+
+
+def audit(ff,path,command,seconds,audio):
+    clock = timeline(ff,path,command)
+    clock.verify(seconds,audio)
+    command(ff+["-xerror","-threads","3"]+inputs(path)+["-map","0:V:0","-map","0:a?","-f","null","-"])
+    check_seek(ff,path,seconds,command)
+    return clock
+
+
+def cut(ff,source,out,start,end,command,report):
+    import math
+    seconds,video,audio,_ = probe(ff,source,command)
+    end = seconds if end<0 else min(seconds,end/1000)
+    start /= 1000
+    if end<=start:
+        raise ValueError("Aika ylittää videon keston.")
+    try:
+        if "Video: h264 " not in video or not re.search(r"\byuv420p\b",video):
+            raise RuntimeError()
+        clock = timeline(ff,source,command)
+        step = clock.step
+        if not step or not clock.constant or abs(clock.tracks[0][1])>.001:
+            raise RuntimeError()
+        first,last = math.ceil(start/step-1e-5),min(clock.frames,math.ceil(end/step-1e-5))
+        keys = [n for t,n in clock.keys if first<=n<=last and abs(t-step*n)<.001]
+        if last==clock.frames:
+            keys.append(last)
+        if len(keys)<2:
+            raise RuntimeError()
+        left,right = keys[0],keys[-1]
+        report("running","Kopioidaan keskiosa ja leikataan reunat…")
+        lines = []
+        for i,(a,b) in enumerate(((first,left),(left,right),(right,last))):
+            if a==b:
                 continue
-            if not compatible:
-                raise RuntimeError(str(err)[:110]+" Kokeile yhteensopivuustilaa.") from err
-            raise
+            segment = out.parent/f"s{i}.ts"
+            args = ff+["-ss",f"{a*step:.7f}"]+inputs(source)+["-map","0:V:0","-frames:v",str(b-a)]
+            if i==1:
+                args += ["-c:v","copy","-bsf:v","h264_mp4toannexb"]
+            else:
+                args += ENCODE+["-bf","3" if clock.delay else "0","-x264-params","repeat-headers=1"]
+            command(args+["-muxdelay","0",str(segment)])
+            lines.append(f"file {segment.name}\nduration {(b-a)*step:.8f}\n")
+        listing = out.parent/"join.txt"
+        listing.write_text("".join(lines),encoding="ascii")
+        command(ff+["-f","concat","-safe","1","-i",str(listing),"-ss",str(start),"-t",str(end-start)]
+                +inputs(source)+["-map","0:v","-map","1:a?","-c:v","copy","-c:a","aac","-b:a","192k",
+                                "-map_chapters","-1",str(out)])
+        result = audit(ff,out,command,(last-first)*step,len(audio))
+        if result.frames!=last-first or abs(result.tracks[0][2]-(last-first)*step)>step*.6:
+            raise RuntimeError()
+        return right-left
+    except RuntimeError:
+        report("running","Käytetään tarkkaa leikkausta…")
+        command(ff+["-ss",str(start)]+inputs(source)+["-t",str(end-start),"-map","0:V:0","-map","0:a?"]
+                +ENCODE+["-c:a","aac","-b:a","192k","-map_chapters","-1",str(out)])
+        return 0

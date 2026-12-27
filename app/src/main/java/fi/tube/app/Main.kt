@@ -190,7 +190,7 @@ fun validate(j: JSONObject) {
     }
     require(j.getString("key").matches(Regex("[a-zA-Z0-9_-]{11}")))
     require(j.getString("format") in listOf("mp4","mkv","mp3","m4a","opus","gif","jpg","preview"))
-    require(j.getInt("quality") in listOf(2160,1440,1080,720,480,360))
+    require(j.getInt("quality") in listOf(4320,2160,1440,1080,720,480,360))
     val start = j.getLong("start")
     val end = j.getLong("end")
     require(start in 0L..359999999L && (end == -1L || end in (start + 1)..359999999L))
@@ -275,4 +275,3 @@ object Jobs {
         return row(id)?.optString("state")=="paused"
     }
 }
-

@@ -41,6 +41,14 @@ window.addEventListener('load',()=>{
   if (!joined()) return
   el('merge').click()
   if (el('policy').value!=='auto') return
+  if (el('smartLine').hidden || el('hardware').checked!==true) return
+  el('smart').click()
+  if (!spec({}).smart) return
+  el('codec').value='hdr'
+  el('codec').onchange()
+  if (spec({}).smart) return
+  el('codec').value='source'
+  el('codec').onchange()
   el('repair').click()
   if (!el('fix').open) return
   el('pick').click()
