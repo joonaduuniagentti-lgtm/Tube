@@ -61,6 +61,8 @@ def run(*cmd):
 def check():
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,registration) as k:
         manifest = Path(winreg.QueryValueEx(k,"")[0])
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,registration.replace("Google\\Chrome","BraveSoftware\\Brave-Browser")) as k:
+        assert Path(winreg.QueryValueEx(k,"")[0])==manifest
     data = json.loads(manifest.read_text())
     assert data["allowed_origins"]==[origin]
     exe = manifest.parent / data["path"]
@@ -111,7 +113,8 @@ if __name__=="__main__":
     (host/"fi.tube.app.json").write_text(json.dumps(dict(name="fi.tube.app",description="Tube",
         type="stdio",path="TubeHost.exe",allowed_origins=[origin])))
     shutil.copyfile(Path(sys.base_prefix)/"LICENSE.txt",host/"Python-LICENSE.txt")
-    compiler = Path(os.environ["ProgramFiles(x86)"])/"Inno Setup 6/ISCC.exe"
+    options = [Path(os.environ[k])/"Inno Setup 6/ISCC.exe" for k in ("ProgramFiles(x86)","ProgramFiles")]
+    compiler = shutil.which("ISCC") or next(p for p in options if p.exists())
     run(compiler,"/Qp","/DVersion="+ui["version"],"desktop/windows.iss")
     with tempfile.TemporaryDirectory() as temp:
         log = Path(temp)/"install.log"

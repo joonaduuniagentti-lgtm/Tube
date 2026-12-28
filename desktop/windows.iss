@@ -33,6 +33,7 @@ Source: "..\ui\*"; DestDir: "{app}\ui"; Flags: ignoreversion recursesubdirs
 
 [Registry]
 Root: HKCU; Subkey: "Software\Google\Chrome\NativeMessagingHosts\fi.tube.app"; ValueType: string; ValueName: ""; ValueData: "{app}\desktop\fi.tube.app.json"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\fi.tube.app"; ValueType: string; ValueName: ""; ValueData: "{app}\desktop\fi.tube.app.json"; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Code]
 var
