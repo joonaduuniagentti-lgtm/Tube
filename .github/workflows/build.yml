@@ -69,6 +69,8 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=160x120:r=24 -f lavfi -i anullsrc -t 3 -c:v libaom-av1 -cpu-used 8 -c:a aac app/src/debug/assets/fixture.mp4
           echo '<html><head><title>Fixture</title></head><body><video controls src="/sample.mp4"></video></body></html>' > "$RUNNER_TEMP/samples/watch.html"
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -f lavfi -i anullsrc -t 31 -c:v libx264 -preset veryfast -g 24 -c:a aac -movflags +faststart "$RUNNER_TEMP/samples/sync.mp4"
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/samples/sync.mp4" -an -c copy -movflags +faststart "$RUNNER_TEMP/samples/video.mp4"
+          ffmpeg -loglevel error -i "$RUNNER_TEMP/samples/sync.mp4" -vn -c copy -movflags +faststart "$RUNNER_TEMP/samples/audio.m4a"
           touch app/src/debug/assets/fixture
           sed '/^if __name__/,$d' desktop/host.py > app/src/debug/assets/host.py
           cat tests/fixture.py >> app/src/debug/assets/host.py

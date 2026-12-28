@@ -29,14 +29,14 @@ class Local(SimpleHTTPRequestHandler):
             return
         if self.path=="/watch.html":
             return super().do_GET()
-        path = Path(self.directory)/("sync.mp4" if self.path=="/sync.mp4" else "sample.mp4")
+        path = Path(self.directory)/(self.path[1:] if self.path in ("/sync.mp4","/video.mp4","/audio.m4a") else "sample.mp4")
         size = path.stat().st_size
         r = self.headers.get("Range")
         start = int(r[6:].split("-")[0]) if r else 0
         self.send_response(206 if r else 200)
         if r:
             self.send_header("Content-Range",f"bytes {start}-{size-1}/{size}")
-        self.send_header("Content-Type","video/mp4")
+        self.send_header("Content-Type","audio/mp4" if self.path=="/audio.m4a" else "video/mp4")
         self.send_header("Accept-Ranges","bytes")
         self.send_header("Content-Length",str(size-start))
         self.end_headers()
@@ -300,6 +300,11 @@ class Media(unittest.TestCase):
         self.assertFalse(host.summary(dict(entries=[]))["available"])
 
     def test_ffmpeg_diagnostics(self):
+        for delta in (403,429,1403):
+            problem = f"Kuvan ja äänen aikarajat eroavat {delta} ms."
+            self.assertEqual(host.diagnosis(problem),problem)
+        self.assertIn("esti pyynnön",host.diagnosis("Server returned 403"))
+        self.assertIn("rajoittaa",host.diagnosis("HTTP Error 429"))
         message="ERROR: ffmpeg exited with code 8"
         error=host.download_error(["Unknown encoder 'missing'",message])
         self.assertTrue(error.retry)

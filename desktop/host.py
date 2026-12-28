@@ -237,6 +237,10 @@ def download_error(lines):
 
 
 def diagnosis(raw):
+    status = re.search(r"(?i)\b(?:HTTP(?: error)?|server returned|status(?: code)?)\s*[:=]?\s*(403|429)\b",raw)
+    if status:
+        return ("Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa." if status[1]=="403" else
+                "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä.")
     for tests, explanation in [
         (("invalid data found when processing input","error opening input files","moov atom not found"),
          "Videoraitaa ei voitu avata. Tarkista linkki uudelleen tai kokeile toista tarkkuutta."),
@@ -248,8 +252,8 @@ def diagnosis(raw):
         (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
         (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
         (("http error 412","precondition failed"),"Palvelu hylkäsi pyynnön (412). Kokeile myöhemmin uudelleen."),
-        (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."),
-        (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
+        (("forbidden",), "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."),
+        (("too many requests",), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
         (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
         (("requested format","no video formats"), "Valittu laatu ei ole saatavilla. Vaihda muotoa tai enimmäislaatua."),
         (("disk full", "no space", "errno 28"), "Tila loppui. Vapauta tilaa myös väliaikaisille tiedostoille."),

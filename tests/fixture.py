@@ -16,6 +16,18 @@ def arguments(job, folder):
         cmd[cmd.index("-f")+1] = "best"
     if job.get("testSync"):
         cmd[-1] = "http://127.0.0.1:8123/sync.mp4"
+        if job.get("split"):
+            cmd = original(job, folder)
+            info = folder / "fixture" / "source.json"
+            info.parent.mkdir(parents=True,exist_ok=True)
+            info.write_text(json.dumps(dict(id=job["key"],title="Sample",duration=31,
+                extractor="test",extractor_key="Test",webpage_url="http://127.0.0.1:8123/watch",
+                formats=[
+                    dict(format_id="v",width=320,height=240,vcodec="avc1.64001e",acodec="none",ext="mp4",
+                         url="http://127.0.0.1:8123/video.mp4"),
+                    dict(format_id="a",vcodec="none",acodec="mp4a.40.2",ext="m4a",
+                         url="http://127.0.0.1:8123/audio.m4a")])))
+            cmd[-1:] = ["--load-info-json",str(info)]
         if "--force-keyframes-at-cuts" in cmd:
             cmd[cmd.index("--downloader-args")+1] += " -af asetpts=PTS+0.45/TB"
     if job.get("testEncoder") and "--force-keyframes-at-cuts" in cmd:

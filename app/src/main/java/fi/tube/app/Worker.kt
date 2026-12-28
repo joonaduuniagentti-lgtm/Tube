@@ -167,7 +167,8 @@ class Worker : Service() {
             val message = if (j.optString("format")=="repair" && (e is SecurityException || e is java.io.FileNotFoundException))
                 "Tiedoston käyttöoikeus puuttuu. Valitse video uudelleen." else e.message.orEmpty()
             val detail = when {
-                message.contains("403") -> "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."
+                Regex("""(?i)\b(?:HTTP(?: error)?|server returned|status(?: code)?)\s*[:=]?\s*403\b""").containsMatchIn(message) ->
+                    "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."
                 message.contains("Requested format") -> "Laatua ei saatavilla. Kokeile muuta muotoa tai nopeaa rajausta."
                 message.contains("No space") -> "Tallennustila loppui."
                 message.contains("Sign in",true) -> "Palvelu vaatii kirjautumisen."

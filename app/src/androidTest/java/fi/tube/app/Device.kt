@@ -109,9 +109,11 @@ class Device {
                 await(screen,"mp4",false)
                 Log.i("DeviceCheck","$method OK")
             }
-            screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","start":10000,"end":24000,"quality":1080,"exact":true,"testSync":true,"expectAudio":true}]""")
-            await(screen,"mp4",false)
-            Log.i("DeviceCheck","Sync recovery 10-24 OK")
+            for (split in listOf(false,true)) {
+                screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","start":10000,"end":24000,"quality":1080,"exact":true,"testSync":true,"split":$split,"expectAudio":true}]""")
+                await(screen,"mp4",false)
+                Log.i("DeviceCheck","Sync recovery 10-24 split=$split OK")
+            }
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
