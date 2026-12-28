@@ -23,7 +23,7 @@
     return {start,end}
   }
   const sites = [
-    ['Bilibili','bilibili.com','bilibili.tv','b23.tv','bili2233.cn'],
+    ['Yle Areena','areena.yle.fi'],['Bilibili','bilibili.com','bilibili.tv','b23.tv','bili2233.cn'],
     ['Vimeo','vimeo.com'],['Dailymotion','dailymotion.com','dai.ly'],
     ['Twitch','twitch.tv'],['Instagram','instagram.com','instagr.am'],
     ['TikTok','tiktok.com'],['Facebook','facebook.com','fb.watch','fb.com'],
@@ -32,10 +32,12 @@
   function parse(text) {
     const match = text.match(/https?:\/\/[^\s<>"'\\]+/i)
     if (!match) throw Error('Lisää linkki.')
-    const url = new URL(match[0].replace(/[.,;!)。，】]+$/,''))
+    const raw=match[0]
+    const url = new URL(text.trim()===raw ? raw : raw.replace(/[.,;!)。，】]+$/,''))
     const host = url.hostname.replace(/^(www|m|music)\./, '')
-    if (url.username || url.password || url.port || url.href.length>4096 || !host.includes('.') ||
-        /(?:^|\.)(?:localhost|local|internal|lan|\d+)$/.test(host)) throw Error('Tarkista verkko-osoite.')
+    if (url.username || url.password || url.port || url.href.length>4096 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]+$/.test(host) ||
+        /^(?:youtu\.be|youtube\.com|youtube-nocookie\.com)\./.test(host) ||
+        /(?:^|\.)(?:localhost|local|internal|lan|home|arpa|invalid|test|onion)$/.test(host)) throw Error('Tarkista verkko-osoite.')
     if (host==='bilibili.com') {
       const match=url.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?video\/((?:bv[a-z0-9]{10}|av\d+))\/?$/i)
       if (match) {
@@ -55,13 +57,17 @@
     const yt=/^[\w-]{11}$/.test(key||'')
     const site=sites.find(([, ...domains])=>domains.some(d=>host===d || host.endsWith('.'+d)))
     const file=/\.(mp4|mov|m4v|webm|mkv|avi|ts|m3u8|mpd|ogv|flv|3gp)$/i.test(url.pathname)
-    if (!yt && ((!site && !file) || url.pathname==='/' || url.protocol!=='https:'))
-      throw Error('Liitä tuettu videolinkki tai suora HTTPS-videotiedosto.')
+    if (!yt && ['youtu.be','youtube.com','youtube-nocookie.com'].includes(host))
+      throw Error('Liitä yksittäisen YouTube-videon linkki.')
+    if (!yt && (url.pathname==='/' && !url.search || url.protocol!=='https:'))
+      throw Error('Liitä julkisen videosivun tai tiedoston HTTPS-linkki.')
+    const fragment=hash.get('t')?.match(/^(?:npt:)?([\d:.hms]+)(?:,([\d:.]+))?$/)
     let t = (yt || ['Twitch','Bilibili','Vimeo','Facebook'].includes(site?.[0]) ? p.get('t') || p.get('start') : null)
-      || hash.get('t') || '0'
+      || fragment?.[1] || '0'
     const fields = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/)
     if (fields) t = String((+fields[1]||0)*3600+(+fields[2]||0)*60+(+fields[3]||0))
-    if (yt) return {key,...range(t,p.get('end') || '')}
+    const until=fragment?.[2]||''
+    if (yt) return {key,...range(t,p.get('end') || until)}
     if (!/^[\d:.]+$/.test(t)) t='0'
     const link=url.href
     let x=2166136261, y=5381
@@ -70,7 +76,7 @@
       y=Math.imul(y,33)^c.charCodeAt(0)
     }
     key='net_'+(x>>>0).toString(36)+'_'+(y>>>0).toString(36)
-    return {key,link,site:site?.[0]||'Video',...range(t,'')}
+    return {key,link,site:site?.[0]||(file?'Video':host),generic:!site && !file,...range(t,until)}
   }
   root.Core = {ms,time,range,parse}
 })(globalThis)

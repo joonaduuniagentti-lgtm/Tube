@@ -50,9 +50,30 @@ def report(state, detail, percent=-1, **extra):
     sys.stdout.buffer.flush()
 
 
-DOMAINS = ("bilibili.com","bilibili.tv","b23.tv","bili2233.cn","vimeo.com","dailymotion.com",
-           "dai.ly","twitch.tv","instagram.com","instagr.am","tiktok.com","facebook.com",
-           "fb.watch","fb.com","x.com","twitter.com","reddit.com","redd.it")
+def public_host(host):
+    import socket,ipaddress
+    try:
+        records = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
+    except OSError as err:
+        raise ValueError("Sivustoa ei löytynyt. Tarkista osoite ja verkkoyhteys.") from err
+    if not records:
+        raise ValueError("Sivustoa ei löytynyt.")
+    for record in records:
+        ip = ipaddress.ip_address(record[4][0])
+        ip = getattr(ip,"ipv4_mapped",None) or ip
+        if not ip.is_global or ip.is_multicast or ip.is_reserved:
+            raise ValueError("Valitse julkinen verkko-osoite.")
+
+
+def web_host(link):
+    url = urllib.parse.urlsplit(link)
+    host = url.hostname or ""
+    if (len(link)>4096 or re.search(r"[\s\\\x00-\x1f]",link) or url.scheme!="https" or url.username is not None
+            or url.port not in (None,443) or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]+",host)
+            or host.endswith((".local",".internal",".lan",".localhost",".home",".arpa",".invalid",".test",".onion"))
+            or (url.path in ("","/") and not url.query)):
+        raise ValueError("Tarkista verkko-osoite.")
+    return host
 
 
 def address(job,resolve=False):
@@ -63,23 +84,13 @@ def address(job,resolve=False):
     if not link or not re.fullmatch(r"net_[a-z0-9]{1,7}_[a-z0-9]{1,7}",key):
         raise ValueError("Tarkista linkki.")
     url = urllib.parse.urlsplit(link)
-    host = url.hostname or ""
-    if (len(link)>4096 or re.search(r"[\s\\\x00-\x1f]",link) or url.scheme!="https" or url.username is not None
-            or url.port not in (None,443) or not re.fullmatch(r"[a-z0-9.-]+\.[a-z][a-z0-9-]+",host)
-            or host.endswith((".local",".internal",".lan",".localhost")) or url.path in ("","/")):
-        raise ValueError("Tarkista verkko-osoite.")
+    host = web_host(link)
+    if resolve:
+        public_host(host)
     if host in ("bilibili.com","www.bilibili.com","m.bilibili.com"):
         match = re.fullmatch(r"/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?video/(bv[a-z0-9]{10}|av\d+)/?",url.path,re.I)
         if match:
             return url._replace(netloc="www.bilibili.com",path="/video/"+match[1]).geturl()
-    if not any(host==d or host.endswith("."+d) for d in DOMAINS):
-        if not re.search(r"\.(mp4|mov|m4v|webm|mkv|avi|ts|m3u8|mpd|ogv|flv|3gp)$",url.path,re.I):
-            raise ValueError("Linkin tyyppiä ei tueta.")
-        if resolve:
-            import socket,ipaddress
-            ips = socket.getaddrinfo(host,443,type=socket.SOCK_STREAM)
-            if not ips or any(not ipaddress.ip_address(row[4][0]).is_global for row in ips):
-                raise ValueError("Valitse julkinen videotiedosto.")
     return link
 
 
@@ -101,7 +112,7 @@ def arguments(job, folder):
         profile = "silent"
         if fmt == "preview":
             quality = 360
-    args = PROFILES["base"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
+    args = PROFILES["base"] + ["--match-filters","!is_live"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     if job.get("link"):
         args += ["--playlist-items","1"]
         if link.startswith("https://www.bilibili.com/video/"):
@@ -109,7 +120,7 @@ def arguments(job, folder):
         if profile in ("mp4","mkv","silent"):
             i = args.index("-f")+1
             q = f"[height<=?{quality}]"
-            args[i] = f"bv{q}+ba/b{q}/bv*{q}" if profile!="silent" else f"bv{q}/bv*{q}"
+            args[i] = f"bv*{q}+ba/b{q}/bv{q}" if profile!="silent" else f"bv*{q}"
     if profile in ("mp4","mkv","silent"):
         args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
     if fmt in ("mp4","mkv"):
@@ -198,7 +209,10 @@ def diagnosis(raw):
         (("invalid data found when processing input","error opening input files","moov atom not found"),
          "Videoraitaa ei voitu avata. Tarkista linkki uudelleen tai kokeile toista tarkkuutta."),
         (("failed to extract any player response","unable to extract initial player"), "Palvelu ei antanut soittimen tietoja. Päivitä moottori ja tarkista verkkoyhteys."),
-        (("drm protected","drm-protected"),"Suojattua videota ei voi tallentaa."),
+        (("geo-restricted","not available in your country","not available from your location"),"Video ei ole saatavilla tällä alueella."),
+        (("http error 404","http error 410"),"Videota ei löytynyt. Tarkista linkki."),
+        (("http error 401","members-only","only available to registered"),"Video edellyttää kirjautumista tai tilausta."),
+        (("drm protected","drm-protected","protected by drm","drm protection"),"Suojattua videota ei voi tallentaa."),
         (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
         (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
         (("http error 412","precondition failed"),"Palvelu hylkäsi pyynnön (412). Kokeile myöhemmin uudelleen."),
@@ -220,19 +234,55 @@ def diagnosis(raw):
 
 
 def details(info):
-    if info.get("entries"):
+    if info.get("entries") is not None:
         info = next((entry for entry in info["entries"] if entry),{}) or {}
     return info
 
 
+def codec_name(value):
+    name = str(value or "").lower().split(".")[0][:18]
+    return {"avc1":"H.264","h264":"H.264","av01":"AV1","vp09":"VP9","hev1":"HEVC",
+            "hvc1":"HEVC","mp4a":"AAC"}.get(name,name.upper() if name not in ("none","unknown") else "")
+
+
+def source_info(info):
+    tracks = [f for f in info.get("formats") or [info] if f.get("protocol")!="mhtml"]
+    usable = [f for f in tracks if f.get("url") and not f.get("has_drm")]
+    video = [f for f in usable if f.get("vcodec")!="none"]
+    audio = [f for f in usable if f.get("acodec")!="none"]
+    block = ""
+    if info.get("has_drm") or (not usable and any(f.get("has_drm") for f in tracks)):
+        block = "Suojattua sisältöä ei voi tallentaa."
+    elif info.get("availability") in ("private","premium_only","subscriber_only","needs_auth"):
+        block = "Sisältö edellyttää kirjautumista tai tilausta."
+    elif info.get("is_live") or info.get("live_status") in ("is_live","is_upcoming"):
+        block = "Suora lähetys ei ole vielä saatavilla tallenteena."
+    groups = {}
+    for f in video:
+        h = int(f.get("height") or 0)
+        tags = [codec_name(f.get("vcodec"))]
+        if f.get("fps"):
+            tags.append(f'{float(f["fps"]):g} fps')
+        if f.get("dynamic_range") not in (None,"SDR"):
+            tags.append(str(f["dynamic_range"])[:12])
+        groups.setdefault(h,set()).add(" · ".join(filter(None,tags)))
+    variants = [[str(h)+"p" if h else "Kuva",", ".join(sorted(filter(None,groups[h])))[:150] or "Koodekki ei tiedossa"]
+                for h in sorted(groups,reverse=True)[:12]]
+    names = {codec_name(f.get("acodec")) for f in audio}
+    if names-{""}:
+        variants.append(["Ääni",", ".join(sorted(names-{""}))[:100]])
+    if video and not block:
+        variants.append(["Rajaus","Aikaleimoilla. Palvelin voi siirtää koko tiedoston." if info.get("duration") else
+                         "Kesto tuntematon. Aikavälin haku riippuu palvelimesta."])
+    return dict(available=bool(video and not block),audioOnly=bool(audio and not video and not block),
+                height=max(groups,default=0),variants=variants,blocked=block)
+
+
 def summary(info):
     info = details(info)
-    video = [f for f in info.get("formats") or [] if f.get("vcodec")!="none" and
-             f.get("protocol")!="mhtml" and f.get("url") and not f.get("has_drm")]
-    heights = [int(f["height"]) for f in video if f.get("height")]
     data = inspect_video(info,0,False)
     data.update(author=str(info.get("uploader") or info.get("channel") or "")[:100],
-                height=max(heights,default=0),available=bool(video))
+                **source_info(info))
     if not data["title"] or data["title"].startswith(("https://","http://")):
         data["title"]="Video"
     thumbs = [info.get("thumbnail")]+[t.get("url") for t in reversed(info.get("thumbnails") or [])]
@@ -244,7 +294,7 @@ def summary(info):
             url = "https:"+url
         if url.startswith("http://"):
             url = "https://"+url[7:]
-        if not safe_image(url):
+        if not safe_image(url,external=True):
             continue
         try:
             data["cover"]=image(url)
@@ -298,30 +348,31 @@ def inspect_video(info, start, pictures=True):
     return data
 
 
-def safe_image(url):
+def safe_image(url,external=False):
     try:
-        parsed = urllib.parse.urlsplit(url)
-        host = parsed.hostname or ""
+        host = web_host(url)
+        if external:
+            return True
         domains = ("ytimg.com","hdslb.com","biliimg.com","bilivideo.com","bilibili.tv","vimeocdn.com",
                    "dmcdn.net","ttvnw.net","jtvnw.net","twitchcdn.net","cdninstagram.com","fbcdn.net",
                    "tiktokcdn.com","tiktokcdn-us.com","tiktokcdn-eu.com","twimg.com","redd.it","redditmedia.com")
-        return (parsed.scheme=="https" and parsed.username is None and parsed.port in (None,443)
-                and any(host==d or host.endswith("."+d) for d in domains))
+        return any(host==d or host.endswith("."+d) for d in domains)
     except ValueError:
         return False
 
 
 class ThumbnailRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
-        if not safe_image(newurl):
-            raise ValueError()
+        public_host(web_host(newurl))
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 
 def image(url):
+    public_host(web_host(url))
     with urllib.request.build_opener(ThumbnailRedirect).open(url,timeout=5) as result:
         content = result.read(420001)
-        if len(content)>420000 or not content.startswith((b"\xff\xd8",b"RIFF",b"\x89PNG")):
+        if len(content)>420000 or not (content.startswith((b"\xff\xd8",b"\x89PNG\r\n\x1a\n")) or
+                content.startswith(b"RIFF") and content[8:12]==b"WEBP"):
             raise ValueError()
         return base64.b64encode(content).decode()
 
@@ -475,7 +526,11 @@ def execute(job, tools, out, control, work):
         if lookup:
             check()
             return dict(summary(info),lookup=lookup)
+        metadata = source_info(info)
+        if metadata["blocked"]:
+            raise ValueError(metadata["blocked"])
         data = inspect_video(info,job["start"])
+        data.update(metadata)
         if job.get("play") or job.get("link") and not data["duration"]:
             start = job["start"]
             end = min(start+6000,data["duration"] or start+6000)
@@ -500,6 +555,7 @@ def execute(job, tools, out, control, work):
                 raise RuntimeError("Esikatselu on liian suuri.")
             data.pop("image",None)
             if not data["duration"]:
+                data["windowOnly"] = True
                 data["duration"] = start + round(length*1000)
             frames = sorted(media.timeline(ff,sample,command,True).times)
             if not frames:
@@ -581,6 +637,9 @@ def execute(job, tools, out, control, work):
     if fmt in ("mp4","mkv"):
         result = finish(result,work/"final"/result.name)
         check()
+    else:
+        stream = "0:a:0" if fmt in ("mp3","m4a","opus") else "0:V:0"
+        command(ff+["-xerror","-protocol_whitelist","file","-i",str(result),"-map",stream,"-f","null","-"])
     if job.get("verify"):
         command(ff+["-xerror","-i",str(result),"-map","0:v:0","-frames:v","5","-f","null","-"])
         frame=work/"verify.jpg"

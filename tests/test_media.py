@@ -15,6 +15,14 @@ from desktop import host
 
 class Local(SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path=="/watch":
+            body = b'<html><head><title>Fixture</title></head><body><video controls src="/sample.mp4"></video></body></html>'
+            self.send_response(200)
+            self.send_header("Content-Type","text/html")
+            self.send_header("Content-Length",str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         path = Path(self.directory)/"sample.mp4"
         size = path.stat().st_size
         r = self.headers.get("Range")
@@ -65,6 +73,9 @@ class Media(unittest.TestCase):
             build = host.arguments
             def args(*params):
                 values = build(*params)
+                if params[0].get("link"):
+                    values[-1] = "http://127.0.0.1:%s/watch"%server.server_port
+                    return values
                 values[-1] = "http://127.0.0.1:%s/sample.mp4"%server.server_port
                 values[values.index("-f")+1]="best"
                 return values
@@ -84,6 +95,18 @@ class Media(unittest.TestCase):
                 preview=host.execute(dict(job,format="preview",play=True),tools,path/"out",[],path/"preview")
                 self.assertEqual(preview["rate"],24)
                 self.assertTrue(2000<len(preview["clip"])<950000)
+                with patch.object(host,"public_host"):
+                    page = dict(job,link="https://media.example.org/watch",key="net_page_1")
+                    card = host.execute(dict(page,format="preview",lookup="test"),tools,path/"out",[],path/"card")
+                    self.assertTrue(card["available"])
+                    self.assertIn("Fixture",card["title"])
+                    for fmt in ["mp4","mkv","mp3","m4a","opus"]:
+                        output = host.execute(dict(page,format=fmt),tools,path/"out",[],path/("page-"+fmt))
+                        self.assertEqual(output.suffix,"."+fmt)
+                        length = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
+                                                          "-of","csv=p=0",str(output)])
+                        self.assertAlmostEqual(float(length),2,delta=.2)
+                        print("Page",fmt,output.stat().st_size)
                 for fmt in ["gif","jpg","mp4"]:
                     spec = dict(job,format=fmt)
                     if fmt=="mp4":
@@ -212,3 +235,31 @@ class Media(unittest.TestCase):
             args=host.arguments(dict(spec,format=fmt),Path("."))
             self.assertEqual(args[-1],"https://www.bilibili.com/video/BV1vL411G7N7?p=2&t=12")
             self.assertIn("--check-formats",args)
+
+    def test_public_page(self):
+        link="https://media.example.org/?watch=1&token=a%2Bb%3D"
+        job=dict(key="net_test_1",link=link)
+        def resolve(ip):
+            return (0,0,0,"",(ip,443))
+        with patch("socket.getaddrinfo",return_value=[resolve("8.8.8.8")]) as lookup:
+            self.assertEqual(host.address(job,True),link)
+            lookup.assert_called_once()
+        for ip in ("127.0.0.1","169.254.169.254","::1","10.0.0.1","::ffff:127.0.0.1","224.0.0.1"):
+            with patch("socket.getaddrinfo",return_value=[resolve("8.8.8.8"),resolve(ip)]):
+                with self.assertRaises(ValueError):
+                    host.address(job,True)
+                with self.assertRaises(ValueError):
+                    host.image(link)
+        self.assertNotIn("token",host.diagnosis("failed "+link))
+
+    def test_access(self):
+        v=dict(url="video",height=720,vcodec="avc1.42",fps=24,acodec="mp4a.40")
+        for reason in [dict(has_drm=True),dict(is_live=True),dict(availability="needs_auth"),
+                       dict(formats=[dict(v,has_drm=True)])]:
+            info=host.summary(dict({"formats":[v]},**reason))
+            self.assertFalse(info["available"])
+            self.assertTrue(info["blocked"])
+        info=host.summary(dict(formats=[dict(v,has_drm=True,height=2160),v,v]))
+        self.assertEqual(info["variants"][:2],[["720p","H.264 · 24 fps"],["Ääni","AAC"]])
+        self.assertTrue(host.summary(dict(formats=[dict(v,vcodec="none")]))["audioOnly"])
+        self.assertFalse(host.summary(dict(entries=[]))["available"])

@@ -26,7 +26,7 @@ function ranges() {
     return range(a.value,b.value)
   }) : [{start:0,end:-1}]
 }
-function duration(r) { return r.end<0 ? (media?.duration||0)-r.start : r.end-r.start }
+function duration(r) { return r.end<0 ? (media?.windowOnly?0:media?.duration||0)-r.start : r.end-r.start }
 function estimate() {
   $('estimate').textContent=''
   try {
@@ -172,7 +172,7 @@ function scheduleLookup(delay=550) {
         linkState('error','Tarkistus kesti liian kauan.')
       },45000)
     } catch (e) {
-      if (lookup===token) linkState('error',e.message)
+      if (lookup===token) { stopLookup(); linkState('error',e.message) }
     }
   },delay)
 }
@@ -185,14 +185,25 @@ function showSummary(data) {
   $('summary').hidden=false
   $('title').textContent=data.title||'Video'
   $('byline').textContent=[data.author,data.height?data.height+'p':''].filter(Boolean).join(' · ')
-  $('length').hidden=!data.duration
+  $('length').hidden=!data.duration || !!data.windowOnly
   $('length').textContent=time(Math.floor((data.duration||0)/1000)*1000)
   if (data.cover) {
     $('cover').hidden=false
     $('cover').src=imageURI(data.cover)
   }
-  if (data.available) linkState('good','Video löytyi')
+  $('variants').replaceChildren()
+  $('tracks').hidden=!data.variants?.length
+  for (const [label,value] of data.variants||[]) {
+    const term=document.createElement('dt'), detail=document.createElement('dd')
+    term.textContent=label
+    detail.textContent=value
+    $('variants').append(term,detail)
+  }
+  if (data.blocked) linkState('error',data.blocked)
+  else if (data.audioOnly) linkState('','Vain ääni löytyi. Valitse MP3, M4A tai Opus.')
+  else if (data.available) linkState('good','Video löytyi')
   else linkState('','Tiedot löytyivät. Videoraitaa ei voitu varmistaa.')
+  if (data.audioOnly) $('inspect').hidden=true
 }
 film.onloadeddata=()=>{
   if (!media?.clip) return
@@ -209,7 +220,7 @@ film.onloadeddata=()=>{
 function loadMedia(data) {
   if (!data || data.key!==activeKey || previewId===data.id) return
   if (data.lookup && data.lookup!==lookup) return
-  if (lookup && !data.lookup && submitted) return
+  if (lookup && !data.lookup) return
   previewId=data.id
   if (data.lookup) {
     submitted=false
@@ -219,7 +230,7 @@ function loadMedia(data) {
     media=data
     $('duration').textContent=time(data.duration)
     if (data.duration) $('seek').max=Math.max(1,data.duration-1)
-    $('studio').hidden=!(clipping && data.duration)
+    $('studio').hidden=!(clipping && data.duration && !data.blocked && !data.audioOnly)
     draw()
     return
   }
@@ -250,6 +261,9 @@ function resetMedia() {
   stopLookup()
   $('info').hidden=true
   $('summary').hidden=true
+  $('tracks').open=false
+  $('tracks').hidden=true
+  $('variants').replaceChildren()
   $('cover').hidden=true
   $('cover').removeAttribute('src')
   $('byline').textContent=''
@@ -320,7 +334,7 @@ function refresh() {
   $('exact').parentElement.hidden=gif
   $('markIn').textContent=still?'Aseta kuva':'Aseta alku'
   $('markOut').hidden=still
-  if (media?.lookup) $('studio').hidden=!(clipping && media.duration)
+  if (media?.lookup) $('studio').hidden=!(clipping && media.duration && !media.blocked && !media.audioOnly)
   $('cuts').hidden = !clipping
   $('more').hidden = clipping||still
   $('captions').hidden = !video
@@ -526,11 +540,13 @@ $('go').onclick = guard(async()=>{
   parse($('source').value)
   if (['mp4','mkv'].includes(format()) && clipping && $('exact').checked && !$('codecLine').hidden && $('codec').value==='hdr')
     throw Error('Poista tarkka leikkaus käytöstä, jotta HDR säilyy.')
+  if (media?.blocked) throw Error(media.blocked)
+  if (media?.audioOnly && !['mp3','m4a','opus'].includes(format())) throw Error('Valitse äänimuoto.')
   const selected=ranges()
   for (const r of selected) {
     if (clipping && !r.start && r.end<0) throw Error('Anna alku tai loppu.')
     if (format()==='gif' && (r.end-r.start<100 || r.end-r.start>30000)) throw Error('Anna 0,1–30 sekunnin GIF-väli.')
-    if (media?.duration && (r.start>=media.duration || r.end>media.duration)) throw Error('Aika ylittää videon keston.')
+    if (media?.duration && !media.windowOnly && (r.start>=media.duration || r.end>media.duration)) throw Error('Aika ylittää videon keston.')
   }
   const jobs=joined()?[{...spec(selected[0]),pieces:selected}]:selected.map(spec)
   if (new Set(jobs.map(j=>j.start+'/'+j.end)).size !== jobs.length) throw Error('Sama väli on valittu kahdesti.')
@@ -539,7 +555,7 @@ $('go').onclick = guard(async()=>{
   try {
     if (lookup) {
       stopLookup()
-      linkState('','Lataus jonossa')
+      linkState('','Linkki tunnistettu')
     }
     await send('submit',jobs)
     setTimeout(()=>$('jobs').scrollIntoView({behavior:'smooth',block:'nearest'}),650)
@@ -587,7 +603,7 @@ if (mobile) {
     if (document.hidden) return
     display(JSON.parse(Tube.list()))
     const latest=Tube.peek?.(previewId || '')
-    if (latest) { const data=JSON.parse(latest); loadMedia(data); if (data.key!==activeKey) previewId=data.id }
+    if (latest) { const data=JSON.parse(latest); loadMedia(data); previewId=data.id }
     if (Tube.folder) folder(Tube.folder())
   }
   poll()
@@ -595,10 +611,11 @@ if (mobile) {
 } else {
   document.body.classList.add('popup')
   $('tab').hidden = false
-  $('tab').onclick = guard(async()=>{ receive((await tabInfo()).url); remember() })
+  $('tab').onclick = guard(async()=>{ const [tab]=await chrome.tabs.query({active:true,currentWindow:true}); receive(tab.url||''); remember() })
   Promise.all([chrome.tabs.query({active:true,currentWindow:true}),chrome.storage.session.get(['draft','preview'])]).then(([[tab],{draft,preview}])=>{
     try {
       const current = parse(tab.url)
+      if (activeKey || $('source').value || current.generic && draft?.key!==current.key && preview?.key!==current.key) return
       receive(tab.url,false)
       if (preview?.key===current.key && preview.lookup) lookup=preview.lookup
       loadMedia(preview)

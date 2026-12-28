@@ -28,7 +28,7 @@ window.Tube = {
 window.addEventListener('load',()=>{
   window.receive('https://vimeo.com/33951933')
   if (spec({}).site!=='Vimeo' || spec({}).link!=='https://vimeo.com/33951933') return
-  window.receive('https://youtu.be/Ab_01234-56?t=1m2s')
+  window.receive('https://youtu.be/Ab_01234-56?t=1m2s',false)
   const rows = document.getElementById('rows')
   if (rows.querySelector('input').value !== '1:02') return
   document.getElementById('add').click()
@@ -90,6 +90,8 @@ window.Tube={
   submit(raw) {
     const [j]=JSON.parse(raw)
     if (!j.lookup || j.play || j.format!=='preview' || j.link!=='https://www.bilibili.com/video/BV1vL411G7N7') return
+    loadMedia({key:j.key,id:'late',title:'Vanhentunut'})
+    if (!document.getElementById('summary').hidden) return
     count++
     if (count===1) {
       display([{...j,state:'error',detail:'Yhteys katkesi'}])
@@ -97,14 +99,16 @@ window.Tube={
       document.getElementById('retryInfo').click()
       return
     }
-    loadMedia({...j,id:'new',title:'Testi',author:'Tekijä',available:true,duration:75000,height:1080,
+    loadMedia({...j,id:'new',variants:[['1080p','H.264 · 60 fps'],['Ääni','AAC']],title:'Testi',author:'Tekijä',available:true,duration:75000,height:1080,
       cover:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
     loadMedia({...j,lookup:'stale',id:'old',title:'Old'})
     const el=id=>document.getElementById(id)
     if (el('summary').hidden || el('cover').hidden || el('title').textContent!=='Testi') return
     if (el('length').textContent!=='1:15' || !el('byline').textContent.includes('1080p')) return
     if (!el('jobs').hidden || el('status').className!=='good') return
+    if (el('tracks').hidden || !el('variants').textContent.includes('H.264 · 60 fps')) return
     el('reset').click()
+    if (!el('tracks').hidden || el('variants').children.length) return
     if (el('info').hidden && count===2) document.title='PASS'
   }
 }

@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   check:
-    if: inputs.integration || contains(github.event.head_commit.message, '[online]')
+    if: inputs.integration || contains(github.event.head_commit.message, '[online]') || contains(github.event.head_commit.message, '[public]')
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
@@ -25,7 +25,7 @@ jobs:
           source "$RUNNER_TEMP/env/bin/activate"
           pip -q install "yt-dlp[default]"
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
-          PYTHONPATH=. python3 tests/online.py
+          PYTHONPATH=. python3 tests/online.py ${{ contains(github.event.head_commit.message, '[public]') && 'File' || '' }}
   device:
     if: inputs.integration || contains(github.event.head_commit.message, '[device]')
     runs-on: ubuntu-latest

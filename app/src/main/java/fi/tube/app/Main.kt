@@ -62,7 +62,7 @@ class Main : Activity() {
 
     private fun receive(value: Intent) {
         if (value.action != Intent.ACTION_SEND) return
-        shared = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().take(4096)
+        shared = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().let { if (it.length <= 16384) it else "" }
         deliver()
     }
 

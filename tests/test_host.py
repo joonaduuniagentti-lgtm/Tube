@@ -57,7 +57,7 @@ class Host(unittest.TestCase):
             if url:
                 self.assertEqual(args[-1],"https://"+(url.rstrip("/") if site=="Bilibili" else url))
                 self.assertIn("--playlist-items",args)
-        for link in ("file:///a.mp4","https://127.0.0.1/a.mp4","https://example.net/page","https://user@vimeo.com/1"):
+        for link in ("file:///a.mp4","https://127.0.0.1/a.mp4","https://example.internal/page","https://user@vimeo.com/1"):
             with self.assertRaises(ValueError):
                 arguments(dict(spec("File"),link=link),Path("."))
 
@@ -67,6 +67,7 @@ class Host(unittest.TestCase):
         from yt_dlp.extractor import gen_extractor_classes
         from yt_dlp import parse_options
         classes=list(gen_extractor_classes())
+        self.assertTrue(any(c.IE_NAME!="generic" and c.suitable("https://areena.yle.fi/1-1234567") for c in classes))
         for name in samples:
             job=spec(name)
             if name=="Bilibili":

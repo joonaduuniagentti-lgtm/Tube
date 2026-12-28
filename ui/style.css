@@ -136,3 +136,10 @@ input:not([type=checkbox]),select{font-size:15px;padding:0 8px}}
 #retryInfo{flex:none}
 @keyframes rotate{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#status.pending::before{animation:none}}
+
+#tracks{margin:10px 0 4px;font-size:.88rem}
+#tracks summary{cursor:pointer;padding:7px 0}
+#variants{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 14px;margin:6px 0 14px;line-height:1.45}
+#variants dt{color:#aabac6}
+#variants dd{margin:0;overflow-wrap:anywhere}
+#origin,#byline,#status{overflow-wrap:anywhere}

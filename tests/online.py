@@ -1,5 +1,6 @@
 import concurrent.futures
 import json
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -62,8 +63,9 @@ def check(name):
 
 if __name__=="__main__":
     host.report = lambda *a,**kw: None
+    names = sys.argv[1:] or list(samples)
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        results = dict(zip(samples,pool.map(check,samples)))
+        results = dict(zip(names,pool.map(check,names)))
     for name,value in results.items():
         print("Remote check",name,value[:170])
     if not all((v.startswith("verified") or v=="formats OK") for v in results.values()):

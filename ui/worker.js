@@ -19,7 +19,11 @@ async function save() {
   jobs = jobs.filter(j=>live(j) || ++n<=30)
   const count = jobs.filter(j=>!j.lookup && live(j)&&j.state!=='paused').length
   await chrome.action.setBadgeText({text:count ? String(count) : ''})
-  await chrome.storage.local.set({jobs})
+  await chrome.storage.local.set({jobs:jobs.map(j=>{
+    if (!j.lookup) return j
+    const {link,...status}=j
+    return status
+  })})
 }
 function pump() {
   if (running) return
