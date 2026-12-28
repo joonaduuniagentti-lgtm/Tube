@@ -81,7 +81,8 @@ function draw() {
   try {
     if (clipping) ranges().forEach((r,i)=>{
       rail.fillStyle=cuts()[i]===activeRow?'#aaffd675':'#bfbeff6b'
-      rail.fillRect(r.start/media.duration*880,0,duration(r)/media.duration*880,92)
+      const right=r.end<0?media.duration:r.end
+      if (right>r.start) rail.fillRect(r.start/media.duration*880,0,(right-r.start)/media.duration*880,92)
     })
   } catch {}
 }
@@ -228,7 +229,7 @@ function loadMedia(data) {
     if (data.failure) return linkState('error',data.failure)
     showSummary(data)
     media=data
-    $('duration').textContent=time(data.duration)
+    $('duration').textContent=data.windowOnly?'Kesto tuntematon':time(data.duration)
     if (data.duration) $('seek').max=Math.max(1,data.duration-1)
     $('studio').hidden=!(clipping && data.duration && !data.blocked && !data.audioOnly)
     draw()
@@ -236,7 +237,7 @@ function loadMedia(data) {
   }
   stopLookup()
   if ($('summary').hidden) showSummary(data)
-  if (!data.clip) linkState('good','Esikatselutiedot löytyivät')
+  if (!data.clip && data.available) linkState('good','Esikatselutiedot löytyivät')
   clearFilm()
   const keep=data.clip && media?.key===data.key
   if (keep) for (const key of ['offset','span','columns','rows','fps']) data[key]=media[key]
@@ -248,7 +249,7 @@ function loadMedia(data) {
   }
   $('title').textContent=data.title
   $('studio').hidden=!data.duration
-  $('duration').textContent=time(data.duration)
+  $('duration').textContent=data.windowOnly?'Kesto tuntematon':time(data.duration)
   $('seek').max=Math.max(1,data.duration-1)
   if (data.image) {
     sheet=new Image()
@@ -260,6 +261,8 @@ function loadMedia(data) {
 function resetMedia() {
   stopLookup()
   $('info').hidden=true
+  $('meta').disabled=false
+  $('metaNote').hidden=true
   $('summary').hidden=true
   $('tracks').open=false
   $('tracks').hidden=true
@@ -438,6 +441,8 @@ window.receive = function(text,automatic=true) {
     $('rows').replaceChildren()
     $('source').value = v.link || 'https://youtu.be/'+v.key
     $('origin').textContent=v.site||'YouTube'
+    $('meta').disabled=!!v.link && /[?#]/.test(v.link)
+    $('metaNote').hidden=!$('meta').disabled
     if (automatic) scheduleLookup()
     else linkState('', 'Linkki tunnistettu')
     if (v.start || v.end !== -1) {
@@ -465,7 +470,7 @@ function spec(r) {
   return {key,link,site,caps:!$('adaptLine').hidden && $('adapt').checked?caps:{},format:$('format').value,quality:Number($('quality').value),
     smart:!$('smartLine').hidden && $('smart').checked,hardware:$('hardware').checked,
     codec:$('codecLine').hidden ? 'source' : $('codec').value,policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
-    meta:$('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
+    meta:!$('meta').disabled && $('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
 }
 function display(rows) {
   const serialized = JSON.stringify(rows)

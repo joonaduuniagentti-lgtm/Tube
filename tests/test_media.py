@@ -239,6 +239,10 @@ class Media(unittest.TestCase):
     def test_public_page(self):
         link="https://media.example.org/?watch=1&token=a%2Bb%3D"
         job=dict(key="net_test_1",link=link)
+        opts = host.arguments(dict(job,format="mp4",quality=720,start=0,end=-1,meta=True),Path("."))
+        self.assertNotIn("--embed-metadata",opts)
+        self.assertIn("!is_live",opts)
+        self.assertNotIn("secret",host.diagnosis("failed TOKEN=secret"))
         def resolve(ip):
             return (0,0,0,"",(ip,443))
         with patch("socket.getaddrinfo",return_value=[resolve("8.8.8.8")]) as lookup:

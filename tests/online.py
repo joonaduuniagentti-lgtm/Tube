@@ -64,6 +64,18 @@ def check(name):
 if __name__=="__main__":
     host.report = lambda *a,**kw: None
     names = sys.argv[1:] or list(samples)
+    if names==["File"]:
+        tools = {t:shutil.which(t) for t in ("yt-dlp","ffmpeg","ffprobe","deno")}
+        for source,url in [("Yle","https://areena.yle.fi/1-76073132"),("YouTube",None)]:
+            job = dict(spec("YouTube"),format="preview",lookup="test",start=0,end=-1)
+            if url:
+                job.update(key="net_test_1",link=url)
+            with tempfile.TemporaryDirectory() as work:
+                try:
+                    data = host.execute(job,tools,Path(work),[],Path(work))
+                    print("Metadata",source,data["blocked"] or ("available" if data["available"] else "unknown"),data["height"])
+                except (RuntimeError,ValueError) as err:
+                    print("Metadata",source,host.diagnosis(str(err)))
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         results = dict(zip(names,pool.map(check,names)))
     for name,value in results.items():

@@ -62,7 +62,12 @@ class Main : Activity() {
 
     private fun receive(value: Intent) {
         if (value.action != Intent.ACTION_SEND) return
-        shared = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty().let { if (it.length <= 16384) it else "" }
+        shared = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+        if (shared.length > 16384) {
+            shared = ""
+            Toast.makeText(this,"Jaettu teksti on liian pitkä. Liitä pelkkä videolinkki.",Toast.LENGTH_LONG).show()
+            return
+        }
         deliver()
     }
 

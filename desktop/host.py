@@ -155,7 +155,8 @@ def arguments(job, folder):
                 flags = media.ENCODE + ["-c:a","aac","-b:a","192k","-f",mux]
                 args += ["--downloader-args","ffmpeg_o:"+" ".join(flags)]
     else:
-        if job.get("meta") and fmt not in ("gif","jpg","preview"):
+        if job.get("meta") and fmt not in ("gif","jpg","preview") and not (
+                job.get("link") and (urllib.parse.urlsplit(link).query or urllib.parse.urlsplit(link).fragment)):
             args.append("--embed-metadata")
         if job.get("subs") and fmt in ("mp4", "mkv"):
             args += PROFILES["subs"]
@@ -230,7 +231,9 @@ def diagnosis(raw):
     ]:
         if any(s in raw.lower() for s in tests):
             return explanation
-    return re.sub(r"https?://\S+", "…", raw.strip().splitlines()[-1] if raw.strip() else "Käsittely epäonnistui.")[:200]
+    line = raw.strip().splitlines()[-1] if raw.strip() else "Käsittely epäonnistui."
+    line = re.sub(r"(?i)https?://\S+", "…", line)
+    return re.sub(r"(?i)(?:token|signature|authorization|key|password|cookie)\s*[:=]\s*\S+", "…", line)[:200]
 
 
 def details(info):
@@ -283,7 +286,7 @@ def summary(info):
     data = inspect_video(info,0,False)
     data.update(author=str(info.get("uploader") or info.get("channel") or "")[:100],
                 **source_info(info))
-    if not data["title"] or data["title"].startswith(("https://","http://")):
+    if not data["title"] or data["title"].lower().startswith(("https://","http://")):
         data["title"]="Video"
     thumbs = [info.get("thumbnail")]+[t.get("url") for t in reversed(info.get("thumbnails") or [])]
     tried = 0
@@ -520,7 +523,7 @@ def execute(job, tools, out, control, work):
         lookup = job.get("lookup")
         report("running","Tarkistetaan linkkiä…" if lookup else "Haetaan aikajanaa…")
         info = command(base+["--ignore-config","--no-playlist","--playlist-items","1","--skip-download","--dump-single-json",
-            "--ignore-no-formats-error","--socket-timeout","8" if lookup else "15","--retries","0" if lookup else "2",
+            "--socket-timeout","8" if lookup else "15","--retries","0" if lookup else "2",
             arguments(job,work)[-1]],True)
         info = details(info)
         if lookup:
@@ -630,7 +633,7 @@ def execute(job, tools, out, control, work):
     elif fmt in ("gif","jpg"):
         report("running","Muunnetaan…")
         result = work / (files[0].stem+"."+fmt)
-        command(ff+["-i",str(files[0]),"-an"]+filters(fmt,job.get("width",540),job.get("fps",12))+[str(result)])
+        command(ff+media.inputs(files[0])+["-an"]+filters(fmt,job.get("width",540),job.get("fps",12))+[str(result)])
     check()
     if not result.stat().st_size:
         raise RuntimeError("Tyhjä tulos. Tarkista ajoitus.")
@@ -641,9 +644,9 @@ def execute(job, tools, out, control, work):
         stream = "0:a:0" if fmt in ("mp3","m4a","opus") else "0:V:0"
         command(ff+["-xerror","-protocol_whitelist","file","-i",str(result),"-map",stream,"-f","null","-"])
     if job.get("verify"):
-        command(ff+["-xerror","-i",str(result),"-map","0:v:0","-frames:v","5","-f","null","-"])
+        command(ff+["-xerror"]+media.inputs(result)+["-map","0:v:0","-frames:v","5","-f","null","-"])
         frame=work/"verify.jpg"
-        command(ff+["-i",str(result),"-frames:v","1",str(frame)])
+        command(ff+media.inputs(result)+["-frames:v","1",str(frame)])
         if not frame.is_file() or frame.stat().st_size<100:
             raise RuntimeError("Videota ei voitu avata.")
         return "verified"

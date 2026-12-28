@@ -109,7 +109,20 @@ window.Tube={
     if (el('tracks').hidden || !el('variants').textContent.includes('H.264 · 60 fps')) return
     el('reset').click()
     if (!el('tracks').hidden || el('variants').children.length) return
-    if (el('info').hidden && count===2) document.title='PASS'
+    if (!el('info').hidden || count!==2) return
+    window.receive('https://media.example.org/watch?token=sample',false)
+    if (!el('meta').disabled || spec({}).meta) return
+    const key=spec({}).key
+    loadMedia({key,windowOnly:true,id:'short',title:'Clip',duration:6000,available:true})
+    if (!el('length').hidden || el('estimate').textContent) return
+    window.receive('https://media.example.org/watch',false)
+    if (el('meta').disabled) return
+    const token='latest'
+    lookup=token
+    loadMedia({key:spec({}).key,lookup:token,id:'blocked',blocked:'Suojattu',duration:6000})
+    if (!el('inspect').hidden || el('status').textContent!=='Suojattu') return
+    el('go').click()
+    setTimeout(()=>{ if (el('error').textContent==='Suojattu') document.title='PASS' },10)
   }
 }
 window.addEventListener('load',()=>{

@@ -101,6 +101,9 @@ class Device {
             Log.i("DeviceCheck","profile OK")
             screen.Bridge().submit("""[{"key":"net_test_1","link":"https://vimeo.com/33951933","format":"mp4","start":1000,"end":4000,"mute":true,"quality":1080,"exact":true}]""")
             await(screen,"mp4",false)
+            screen.Bridge().submit("""[{"key":"net_page_1","link":"https://media.example.org/watch","format":"mp4","start":1000,"end":4000,"mute":true,"quality":1080,"exact":true}]""")
+            await(screen,"mp4",false)
+            Log.i("DeviceCheck","HTML OK")
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
