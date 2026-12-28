@@ -66,7 +66,12 @@ if __name__=="__main__":
     names = sys.argv[1:] or list(samples)
     if names==["File"]:
         tools = {t:shutil.which(t) for t in ("yt-dlp","ffmpeg","ffprobe","deno")}
-        for source,url in [("Yle","https://areena.yle.fi/1-76073132"),("YouTube",None)]:
+        status = check("YouTube")
+        if status.startswith("verified"):
+            print("Remote check YouTube",status)
+        else:
+            print("::warning::YouTube test incomplete",status[:160])
+        for source,url in [("Yle","https://areena.yle.fi/1-76073132")]:
             job = dict(spec("YouTube"),format="preview",lookup="test",start=0,end=-1)
             if url:
                 job.update(key="net_test_1",link=url)

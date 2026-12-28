@@ -308,7 +308,7 @@ def source_info(info):
     if video and not block:
         variants.append(["Rajaus","Aikaleimoilla. Palvelin voi siirtää koko tiedoston." if info.get("duration") else
                          "Kesto tuntematon. Aikavälin haku riippuu palvelimesta."])
-    return dict(available=bool(video and not block),audioOnly=bool(audio and not video and not block),
+    return dict(available=bool(video and not block),hasAudio=bool(names-{""}),audioOnly=bool(audio and not video and not block),
                 height=max(groups,default=0),variants=variants,blocked=block)
 
 
@@ -653,6 +653,7 @@ def execute(job, tools, out, control, work):
         job["rendered"] = True
 
     source = None
+    rendered = set()
     files = []
     for i, piece in enumerate(pieces):
         check()
@@ -715,6 +716,7 @@ def execute(job, tools, out, control, work):
                 try:
                     file,offset = window_source(sub/"window",a,b)
                     render(file,cutfile,a-offset,-1 if b<0 else b-offset)
+                    rendered.add(i)
                 except RuntimeError as second:
                     raise RuntimeError(f"Rajaus epäonnistui. {err} Uusintayritys: {second}") from second
                 files.append(cutfile)
@@ -722,8 +724,42 @@ def execute(job, tools, out, control, work):
         candidates = [p for p in sub.glob("*."+ext) if p.is_file() and p.stat().st_size>0]
         if not candidates:
             raise RuntimeError("Tiedostoa ei muodostunut. Tarkista ajat ja valittu laatu.")
-        files.append(max(candidates,key=lambda p:p.stat().st_size))
+        # Do not publish one of the separate streams left by an interrupted merge.
+        final = [p for p in candidates if not re.search(r"\.f[\w-]+$",p.stem)]
+        if len(final)!=1:
+            raise RuntimeError("Valmista tiedostoa ei voitu tunnistaa. Yritä latausta uudelleen.")
+        files.append(final[0])
         ready.touch()
+    if MOBILE and fmt in ("mp4","mkv") and job.get("exact"):
+        # Check each requested interval before concatenation. Two bad edges can
+        # otherwise cancel out in the total duration of a compilation.
+        for i,piece in enumerate(pieces):
+            check()
+            a,b = piece["start"],piece["end"]
+            if not a and b<0:
+                continue
+            clock = media.timeline(ff,files[i],command)
+            if job.get("mute"):
+                clock.tracks = {0:clock.tracks[0]} if 0 in clock.tracks else {}
+            need_audio = not job.get("mute") and (job.get("expectAudio") or len(clock.tracks)>1)
+            try:
+                media.check_clip(clock,a,b,need_audio)
+            except media.TimingError as mismatch:
+                if local or i in rendered:
+                    raise
+                report("running","Tarkistetaan rajaus uudelleen…")
+                try:
+                    # Use one input clock for both streams, retaining their original
+                    # relative timing. Never stretch sound or invent missing audio.
+                    file,offset = window_source(work/str(i)/"sync",a,b)
+                    retry = work/str(i)/"sync"/("aligned."+fmt)
+                    render(file,retry,a-offset,-1 if b<0 else b-offset)
+                    second = media.timeline(ff,retry,command)
+                    media.check_clip(second,a,b,need_audio)
+                    retry.replace(files[i])
+                    job["resynced"] = True
+                except RuntimeError as err:
+                    raise RuntimeError(f"{mismatch} Uusi rajaus epäonnistui. {err}") from err
     result = files[0]
     if len(files)>1:
         report("running","Yhdistetään…")
@@ -821,7 +857,7 @@ def main():
         else:
             checked = job["format"] in ("mp4","mkv","repair")
             notes = []
-            if "copied" in job:
+            if "copied" in job and not job.get("resynced"):
                 notes.append(str(job["copied"])+" kuvaa kopioitu" if job["copied"] else "Tarkka leikkaus")
             if job.get("rendered"):
                 notes.append("Rajattu laitteella")

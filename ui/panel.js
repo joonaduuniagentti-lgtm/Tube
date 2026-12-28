@@ -206,7 +206,7 @@ function showSummary(data) {
   }
   if (data.blocked) linkState('error',data.blocked)
   else if (data.audioOnly) linkState('','Vain ääni löytyi. Valitse MP3, M4A tai Opus.')
-  else if (data.available) linkState('good','Video löytyi')
+  else if (data.available) linkState('good','Videon tiedot löytyivät')
   else linkState('','Tiedot löytyivät. Videoraitaa ei voitu varmistaa.')
   if (data.audioOnly) $('inspect').hidden=true
 }
@@ -472,7 +472,8 @@ async function send(action, value) {
 }
 function spec(r) {
   const {key,link,site}=parse($('source').value)
-  return {key,link,site,caps:!$('adaptLine').hidden && $('adapt').checked?caps:{},format:$('format').value,quality:Number($('quality').value),
+  const expectAudio=mobile && media?.key===key && media.hasAudio===true
+  return {key,link,site,expectAudio,caps:!$('adaptLine').hidden && $('adapt').checked?caps:{},format:$('format').value,quality:Number($('quality').value),
     smart:!$('smartLine').hidden && $('smart').checked,hardware:$('hardware').checked,
     codec:$('codecLine').hidden ? 'source' : $('codec').value,policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
     meta:!$('meta').disabled && $('meta').checked,subs:$('subs').checked,exact:$('exact').checked,...r}
@@ -540,7 +541,7 @@ function display(rows) {
       const {id,uri,path,detail,percent,state,...request}=job
       if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
           ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
-          /403|FFmpeg|rajaus|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
+          /403|FFmpeg|rajaus|[Ää]äniraita|[Ll]eikke|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
         const retry=document.createElement('button')
         retry.className='localRetry'
         retry.textContent='Rajaa koko lähteestä…'
@@ -745,7 +746,7 @@ const topics = {
   source:['Videolinkki',mobile
     ? 'Liitä julkisen videon osoite tai valitse selaimesta Jaa ja sitten Tube. Rasti tyhjentää kentän ja rajaukset. Korjaa video avaa työkalun laitteessa jo olevalle tiedostolle.'
     : 'Liitä julkinen linkki tai valitse Nykyinen sivu, kun video on auki Bravessa. Rasti tyhjentää linkin ja rajaukset. Korjaa video käsittelee paikallista tiedostoa.'],
-  inspect:['Lähteen tiedot ja esikatselu','Video löytyi tarkoittaa, että palvelu ilmoitti videoraidan. Lataus voi silti epäonnistua. Lähteen tiedot näyttää saatavilla olevat tarkkuudet ja koodekit. Hae esikatselu hakee kuvia tai lyhyen äänettömän näytteen.'],
+  inspect:['Lähteen tiedot ja esikatselu','Videon tiedot löytyivät tarkoittaa, että palvelu ilmoitti videoraidan. Lataus voi silti epäonnistua. Lähteen tiedot näyttää saatavilla olevat tarkkuudet ja koodekit. Hae esikatselu hakee kuvia tai lyhyen äänettömän näytteen.'],
   seek:['Aikajana ja kuva kerrallaan','Vedä liukusäädin haluamaasi kohtaan. Siirry sekunti kerrallaan painikkeilla −1 s ja +1 s. Hae kuuden sekunnin näyte, niin voit siirtyä siinä kuva kerrallaan. Aseta alku ja Aseta loppu kopioivat ajan valittuun väliin.'],
   rangeMode:['Koko video tai aikaväli','Koko video tallentaa kaiken. Rajaa aika tallentaa vain valitun osan. Esimerkiksi kaksi ensimmäistä minuuttia saat jättämällä alun tyhjäksi ja kirjoittamalla loppuun 2:00.'],
   add:['Alku, loppu ja useita välejä','Anna aika sekunteina tai muodossa 1:02,500. Tyhjä alku tarkoittaa videon alkua, tyhjä loppu videon loppua. Lisää väli tekee uuden leikkeen. Nuoli siirtää väliä ylöspäin ja Poista poistaa sen.'+(mobile?'':' Alku nyt ja Loppu nyt käyttävät avoimen välilehden videon toistokohtaa.')],

@@ -27,7 +27,9 @@ class Local(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        path = Path(self.directory)/"sample.mp4"
+        if self.path=="/watch.html":
+            return super().do_GET()
+        path = Path(self.directory)/("sync.mp4" if self.path=="/sync.mp4" else "sample.mp4")
         size = path.stat().st_size
         r = self.headers.get("Range")
         start = int(r[6:].split("-")[0]) if r else 0
@@ -50,6 +52,12 @@ class Local(SimpleHTTPRequestHandler):
 
     def log_message(self,*args):
         pass
+
+
+def serve(folder):
+    server = ThreadingHTTPServer(("127.0.0.1",8123),functools.partial(Local,directory=folder))
+    server.sent=0
+    server.serve_forever()
 
 
 class Media(unittest.TestCase):
@@ -205,7 +213,7 @@ class Media(unittest.TestCase):
             clock.feed(line)
         clock.verify(.1,1)
         clock.feed("1,100,100,450,12,0")
-        with self.assertRaisesRegex(RuntimeError,"äänen"):
+        with self.assertRaisesRegex(host.media.TimingError,"äänen"):
             clock.verify(.1,1)
 
     @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg")
@@ -302,3 +310,58 @@ class Media(unittest.TestCase):
             error=host.download_error([line,message])
             self.assertFalse(error.retry)
             self.assertNotIn("code 8",str(error))
+
+
+    @unittest.skipUnless(os.name=="posix" and shutil.which("ffmpeg"),"FFmpeg")
+    @patch.object(host,"MOBILE",True)
+    @patch.object(host,"report")
+    def test_mobile_sync(self,report):
+        import array
+        import sys
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp).resolve()
+            (path/"libpython.so").symlink_to(sys.executable)
+            markers=(12,17.5,23)
+            gate="+".join(f"between(t,{at},{at+.11})" for at in markers)
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i",
+                f"color=black:s=320x240:r=24,drawbox=color=white:t=fill:enable='{gate}'",
+                "-f","lavfi","-i",f"anoisesrc=seed=17:r=48000,volume=0:enable='not({gate})'",
+                "-t","31","-c:v","libx264","-g","24","-c:a","aac",str(path/"sample.mp4")],check=True)
+            script=path/"transport.py"
+            script.write_text("""
+import subprocess,sys
+from pathlib import Path
+args=sys.argv
+folder=Path(args[args.index('-o')+1]).parent
+a,b=args[args.index('--download-sections')+1][1:].split('-')
+window='--force-keyframes-at-cuts' not in args
+flags=args[args.index('--downloader-args')+1].split(':',1)[1].split()
+opts=['-c','copy'] if window else ['-af','asetpts=PTS+0.45/TB']
+if window and (Path(__file__).parent/'noaudio').exists():
+    opts.append('-an')
+subprocess.run(['ffmpeg','-v','error','-ss',a,'-t',str(float(b)-float(a)),'-i',
+    str(Path(__file__).parent/'sample.mp4'),*opts,*flags,str(folder/('range.mp4' if window else 'test.mp4'))],check=True)
+""",encoding="utf-8")
+            tools={"ffmpeg":shutil.which("ffmpeg"),"yt-dlp":str(script),"quickjs":str(path/"qjs")}
+            job=dict(key="Ab_01234-56",format="mp4",quality=1080,start=10000,end=24000,exact=True,expectAudio=True)
+            with patch.dict(os.environ,TUBE_BIN=str(path)):
+                clip=host.execute(job,tools,None,[],path/"work")
+                self.assertTrue(job.get("resynced"))
+                (path/"noaudio").touch()
+                with self.assertRaisesRegex(RuntimeError,"Ääniraita"):
+                    host.execute(dict(job),tools,None,[],path/"missing")
+            def decode(*params):
+                return subprocess.check_output(["ffmpeg","-v","error","-xerror","-i",str(clip),*params,"-"])
+            pixels=decode("-an","-vf","scale=1:1,format=gray","-f","rawvideo")
+            samples=array.array("h",decode("-vn","-ac","1","-ar","8000","-f","s16le"))
+            self.assertEqual(len(pixels),14*24)
+            self.assertLess(abs(len(samples)-14*8000),400)
+            def starts(bits,rate):
+                return [i/rate for i,v in enumerate(bits) if v and not any(bits[max(0,i-3):i])]
+            video=starts([v>180 for v in pixels],24)
+            sound=starts([max(map(abs,samples[i:i+80]))>1000 for i in range(0,len(samples),80)],100)
+            print("Sync markers",video,sound)
+            self.assertEqual((len(video),len(sound)),(3,3))
+            for expected,v,a in zip(markers,video,sound):
+                self.assertAlmostEqual(v,expected-10,delta=.05)
+                self.assertAlmostEqual(a,v,delta=.05)

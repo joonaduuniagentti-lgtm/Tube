@@ -68,10 +68,11 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -t 6 -c:v libx264 -g 12 -movflags +faststart "$RUNNER_TEMP/samples/sample.mp4"
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=160x120:r=24 -f lavfi -i anullsrc -t 3 -c:v libaom-av1 -cpu-used 8 -c:a aac app/src/debug/assets/fixture.mp4
           echo '<html><head><title>Fixture</title></head><body><video controls src="/sample.mp4"></video></body></html>' > "$RUNNER_TEMP/samples/watch.html"
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -f lavfi -i anullsrc -t 31 -c:v libx264 -preset veryfast -g 24 -c:a aac -movflags +faststart "$RUNNER_TEMP/samples/sync.mp4"
           touch app/src/debug/assets/fixture
           sed '/^if __name__/,$d' desktop/host.py > app/src/debug/assets/host.py
           cat tests/fixture.py >> app/src/debug/assets/host.py
-          python3 -m http.server 8123 --bind 127.0.0.1 --directory "$RUNNER_TEMP/samples" > "$RUNNER_TEMP/http.log" 2>&1 &
+          PYTHONPATH=.:tests python3 -c 'import sys,test_media; test_media.serve(sys.argv[1])' "$RUNNER_TEMP/samples" > "$RUNNER_TEMP/http.log" 2>&1 &
           gradle -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
       - uses: reactivecircus/android-emulator-runner@v2
         with:

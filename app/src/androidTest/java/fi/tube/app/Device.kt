@@ -109,6 +109,9 @@ class Device {
                 await(screen,"mp4",false)
                 Log.i("DeviceCheck","$method OK")
             }
+            screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","start":10000,"end":24000,"quality":1080,"exact":true,"testSync":true,"expectAudio":true}]""")
+            await(screen,"mp4",false)
+            Log.i("DeviceCheck","Sync recovery 10-24 OK")
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
@@ -163,16 +166,17 @@ class Device {
                         val reader = android.media.MediaMetadataRetriever()
                         try {
                             reader.setDataSource(screen,uri)
-                            check(row.getString("detail").startsWith("Kelaus testattu"))
+                            check(row.getString("detail").startsWith("Valmis · "))
                             Log.i("DeviceCheck",row.getString("detail"))
-                            if (row.optBoolean("testEncoder") || row.optBoolean("localCut"))
-                                check(row.getString("detail").contains("Rajattu laitteella"))
-                            if (row.optBoolean("smart")) check(row.getString("detail").contains("kuvaa kopioitu"))
                             for (time in listOf(300000L,1500000L,2600000L)) {
                                 checkNotNull(reader.getFrameAtTime(time,android.media.MediaMetadataRetriever.OPTION_CLOSEST)).recycle()
                             }
                             val ms = reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-                            if (!remote) check(ms in 2750..3250) { "duration $ms" }
+                            if (row.optBoolean("testSync")) {
+                                check(ms in 13900..14100) { "duration $ms" }
+                                check(reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                                checkNotNull(reader.getFrameAtTime(13000000L,android.media.MediaMetadataRetriever.OPTION_CLOSEST)).recycle()
+                            } else if (!remote) check(ms in 2750..3250) { "duration $ms" }
                             Log.i("DeviceCheck","$remote $fmt "+row.optString("policy")+" decoded $ms")
                         } finally { reader.release() }
                     } else {

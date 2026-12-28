@@ -162,7 +162,7 @@ class Worker : Service() {
             val file = File(reply.getString("path")).canonicalFile
             require(file.path.startsWith(dir.canonicalPath + "/") && file.isFile && file.length() > 0)
             progress(id,"Tallennetaan…")
-            publish(file,id,reply.optBoolean("checked"),reply.optString("notes"))
+            publish(file,id)
         } catch (e: Exception) {
             val message = if (j.optString("format")=="repair" && (e is SecurityException || e is java.io.FileNotFoundException))
                 "Tiedoston käyttöoikeus puuttuu. Valitse video uudelleen." else e.message.orEmpty()
@@ -181,7 +181,7 @@ class Worker : Service() {
         }
     }
 
-    private fun publish(file: File, id: String, checked: Boolean, notes: String) {
+    private fun publish(file: File, id: String) {
         val raw = getSharedPreferences("settings",0).getString("folder",null)
         val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
         val values = ContentValues().apply {
@@ -198,6 +198,7 @@ class Worker : Service() {
         } else contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)) ?: error("Tarkista tallennuskansio.")
         var done = false
         try {
+            var copied = 0L
             file.inputStream().use { input ->
                 checkNotNull(contentResolver.openOutputStream(uri)).use { output ->
                     val bytes = ByteArray(256 * 1024)
@@ -205,15 +206,20 @@ class Worker : Service() {
                         val n = input.read(bytes)
                         if (n < 0) break
                         output.write(bytes,0,n)
+                        copied += n
                     }
                 }
             }
             if (!Jobs.live(id)) return
+            check(copied > 0 && copied == file.length()) { "Tallennus jäi kesken. Tarkista vapaa tila." }
+            if (raw == null) {
+                val size = contentResolver.openFileDescriptor(uri,"r")?.use { it.statSize }
+                check(size == null || size < 0 || size == copied) { "Tallennus jäi kesken. Tarkista vapaa tila." }
+            }
             values.clear()
             values.put(MediaStore.MediaColumns.IS_PENDING,0)
             if (raw == null) check(contentResolver.update(uri,values,null,null) > 0)
-            val detail = if (checked) listOf("Kelaus testattu",notes,file.name).filter { it.isNotBlank() }.joinToString(" · ") else file.name
-            done = Jobs.set(id,"done",detail,100,uri)
+            done = Jobs.set(id,"done","Valmis · "+file.name,100,uri)
         } finally {
             if (!done) { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }
         }

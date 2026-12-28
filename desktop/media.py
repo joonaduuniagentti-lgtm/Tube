@@ -102,17 +102,23 @@ def adapt(video,caps):
     return caps.get(stream[1]+tag,0)<h<=caps.get("h264"+tag,0)
 
 
+class TimingError(RuntimeError):
+    pass
+
+
 def finish(source, output, mode, ff, command, report, repair=False, codec="source", hardware=True,
            accelerate=None, stats=None, mute=False, caps=None):
     if mode not in POLICIES or output.suffix not in (".mp4",".mkv") or codec not in ("source","hdr","av1","hevc"):
         raise ValueError("Tarkista tiedostomuoto.")
     report("running","Tarkistetaan videoraitaa…")
     duration,video,audio,_ = probe(ff,source,command)
+    if not mute and not repair and stats and stats.get("expectAudio") and not audio:
+        raise TimingError("Lähteessä ilmoitettua ääniraitaa ei saatu.")
     if mute:
         audio = []
     compatible = mode=="compatible"
     if compatible and codec!="source":
-        raise ValueError("Yhteensopivuustila käyttää H.264-muotoa.")
+        raise ValueError("Valinta ”Paras yhteensopivuus” käyttää H.264-kuvaa.")
     hdr = re.search("smpte2084|arib-std-b67",video)
     if mode=="auto" and codec=="source" and not hdr and adapt(video,caps):
         compatible = True
@@ -158,7 +164,7 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
             cmd += ["-c:s","copy"]
         try:
             command(cmd+[str(output)])
-            report("running","Tarkistetaan kuva, ääni, ajoitus ja kelaus…")
+            report("running","Tarkistetaan tiedostoa…")
             seconds,v,a,bad = probe(ff,output,command,True)
             if seconds<=0 or bad or len(a)!=len(audio):
                 raise RuntimeError("Videon aikaleimat tai ääniraidat eivät täsmää.")
@@ -176,7 +182,9 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
             return output
         except RuntimeError as err:
             error = err
-    raise RuntimeError(str(error)[:140] + (" Kokeile yhteensopivuustilaa." if not compatible else ""))
+    if error is not None:
+        raise error
+    raise RuntimeError("Videota ei voitu viimeistellä.")
 
 
 class Timeline:
@@ -218,12 +226,24 @@ class Timeline:
         if not self.frames or len(self.tracks)!=audio+1 or any(v[1] is None for v in self.tracks.values()):
             raise RuntimeError("Videosta tai äänestä puuttuu dataa.")
         _,start,end = self.tracks[0]
-        if abs(end-seconds)>max(.6,2*self.step) or self.gap>max(1,6*self.step):
-            raise RuntimeError("Videon aikajanassa on katkos.")
         for i in range(1,len(self.tracks)):
             _,a,b = self.tracks[i]
             if max(abs(a-start),abs(b-end))>max(.25,self.step*2):
-                raise RuntimeError("Kuvan ja äänen aikaleimat poikkeavat toisistaan.")
+                delta = round(1000*max(abs(a-start),abs(b-end)))
+                raise TimingError(f"Kuvan ja äänen aikarajat eroavat {delta} ms.")
+        if (seconds is not None and abs(end-seconds)>max(.6,2*self.step)) or self.gap>max(1,6*self.step):
+            raise RuntimeError("Videon aikajanassa on katkos.")
+
+
+def check_clip(clock,start,end,require_audio):
+    if require_audio and len(clock.tracks)<2:
+        raise TimingError("Ääniraita puuttuu leikkeestä.")
+    if not clock.frames:
+        raise TimingError("Leikkeessä ei ole kuvia.")
+    _,first,last = clock.tracks[0]
+    if end>=0 and abs(last-first-(end-start)/1000)>max(.25,2*clock.step):
+        raise TimingError("Leikkeen kesto ei vastaa valittua aikaväliä.")
+    clock.verify(None,len(clock.tracks)-1)
 
 
 def timeline(ff,path,command,collect=False):
