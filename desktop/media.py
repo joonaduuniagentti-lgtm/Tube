@@ -1,3 +1,4 @@
+import heapq
 import re
 import struct
 
@@ -47,7 +48,7 @@ def probe(ff, path, command, full=False):
     if not full:
         args += ["-t","0"]
     log = command(args+["-f","null","-"],trace=True)
-    meta = log.split("Stream mapping:")[0]
+    meta = re.split(r"(?m)^\s*(?:Output #\d+|Stream mapping:)",log,1)[0]
     duration = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)",meta)
     seconds = (int(duration[1])*3600+int(duration[2])*60+float(duration[3])) if duration else 0
     video = next((line for line in meta.splitlines() if "Stream #0:" in line and "Video:" in line
@@ -102,6 +103,10 @@ def adapt(video,caps):
     return caps.get(stream[1]+tag,0)<h<=caps.get("h264"+tag,0)
 
 
+class NeedOrigin(RuntimeError):
+    pass
+
+
 class TimingError(RuntimeError):
     pass
 
@@ -115,6 +120,12 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
     if not mute and not repair and stats and stats.get("expectAudio") and not audio:
         raise TimingError("Lähteessä ilmoitettua ääniraitaa ei saatu.")
     if mute:
+        if audio:
+            video_clock = timeline(ff,source,command)
+            _,first,last = video_clock.tracks[0]
+            if first is None:
+                raise TimingError("Videosta puuttuu kuvia.")
+            duration = last-first
         audio = []
     compatible = mode=="compatible"
     if compatible and codec!="source":
@@ -156,8 +167,12 @@ def finish(source, output, mode, ff, command, report, repair=False, codec="sourc
             cmd += ["-c:a","aac","-b:a","192k","-ac","2"]
         else:
             cmd += ["-c:a","copy"]
+        if repair and output.suffix==".mp4":
+            subs = command(ff+["-loglevel","info"]+inputs(source)+["-map","0:V:0","-t","0","-c","copy","-f","null","-"],trace=True)
+            if re.search(r"Subtitle: (?:hdmv_pgs_subtitle|dvd_subtitle|dvb_subtitle|xsub)",subs):
+                output = output.with_suffix(".mkv")
         if output.suffix==".mp4":
-            cmd += ["-movflags","+faststart","-c:s","mov_text" if repair and compatible else "copy"]
+            cmd += ["-movflags","+faststart","-c:s","mov_text" if repair else "copy"]
             if wanted=="hevc":
                 cmd += ["-tag:v","hvc1"]
         else:
@@ -195,6 +210,21 @@ class Timeline:
         self.frames = 0
         self.step = self.delay = self.gap = 0
         self.constant = True
+        self.pending = {}
+        self.ends = {}
+        self.last_pts = {}
+
+    def _emit(self,i):
+        t,duration = heapq.heappop(self.pending[i])
+        if i in self.ends:
+            # Packet order is decode order. A held video frame may span a
+            # variable interval, whereas missing audio packets indicate a gap.
+            if i:
+                self.gap = max(self.gap,t-self.ends[i])
+            elif not self.step and 0 < t-self.last_pts[i] < 1:
+                self.step = t-self.last_pts[i]
+        self.last_pts[i] = t
+        self.ends[i] = max(t+duration,self.ends.get(i,t))
 
     def feed(self,line):
         match = re.match(r"#tb (\d+): (\d+)/(\d+)",line)
@@ -202,14 +232,20 @@ class Timeline:
             self.tracks[int(match[1])] = [int(match[2])/int(match[3]),None,None]
         if not line[:1].isdigit() or "," not in line:
             return
-        i,dts,pts,length = map(int,line.split(",",4)[:4])
+        try:
+            i,dts,pts,length = map(int,line.split(",",4)[:4])
+        except ValueError as exc:
+            raise TimingError("Mediasta puuttuu luettava aikaleima.") from exc
         track = self.tracks[i]
         t = pts*track[0]
         if track[1] is None:
             track[1] = t
             track[2] = t
         track[1] = min(track[1],t)
-        self.gap = max(self.gap,t-track[2])
+        pending = self.pending.setdefault(i,[])
+        heapq.heappush(pending,(t,max(0,length)*track[0]))
+        if len(pending)>32:
+            self._emit(i)
         track[2] = max(track[2],t+length*track[0])
         if i==0:
             if self.times is not None:
@@ -225,14 +261,17 @@ class Timeline:
     def verify(self,seconds,audio):
         if not self.frames or len(self.tracks)!=audio+1 or any(v[1] is None for v in self.tracks.values()):
             raise RuntimeError("Videosta tai äänestä puuttuu dataa.")
+        for i,packets in self.pending.items():
+            while packets:
+                self._emit(i)
         _,start,end = self.tracks[0]
         for i in range(1,len(self.tracks)):
             _,a,b = self.tracks[i]
             if max(abs(a-start),abs(b-end))>max(.25,self.step*2):
                 delta = round(1000*max(abs(a-start),abs(b-end)))
                 raise TimingError(f"Kuvan ja äänen aikarajat eroavat {delta} ms.")
-        if (seconds is not None and abs(end-seconds)>max(.6,2*self.step)) or self.gap>max(1,6*self.step):
-            raise RuntimeError("Videon aikajanassa on katkos.")
+        if (seconds is not None and abs(end-start-seconds)>max(.6,2*self.step)) or self.gap>max(1,6*self.step):
+            raise TimingError("Videon aikajanassa on katkos.")
 
 
 def check_clip(clock,start,end,require_audio):
@@ -297,7 +336,7 @@ def cut(ff,source,out,start,end,command,report):
         listing = out.parent/"join.txt"
         listing.write_text("".join(lines),encoding="ascii")
         command(ff+["-f","concat","-safe","1","-i",str(listing),"-ss",str(start),"-t",str(end-start)]
-                +inputs(source)+["-map","0:v","-map","1:a?","-c:v","copy","-c:a","aac","-b:a","192k",
+                +inputs(source)+["-map","0:v","-map","1:a?","-c:v","copy"]+(["-tag:v","avc3"] if out.suffix==".mp4" else [])+["-c:a","aac","-b:a","192k",
                                 "-map_chapters","-1",str(out)])
         result = audit(ff,out,command,(last-first)*step,len(audio))
         if result.frames!=last-first or abs(result.tracks[0][2]-(last-first)*step)>step*.6:
@@ -316,9 +355,11 @@ def normalize(ff,path,out,command,left,start,end,mute):
         raise RuntimeError("Kuvia ei löytynyt.")
     _,first,last = clock.tracks[0]
     offset = round(first*1000)
-    if left==0 and 0<offset<=100:
-        offset=0
-    if offset>start or offset<left-30000 or (left>0 and offset==0):
+    if left>0 and offset==0:
+        # Either the first keyframe or a server that rebased this window.
+        # A second request anchored at zero removes that ambiguity.
+        raise NeedOrigin("Alkua ei voitu varmistaa.")
+    if offset>start or offset<left-30000:
         raise RuntimeError("Alkua ei voitu varmistaa.")
     if end>0 and last*1000+max(80,clock.step*1000)<end:
         raise RuntimeError("Aikaväli jäi vajaaksi.")

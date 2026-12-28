@@ -22,7 +22,7 @@ class Main : Activity() {
         super.onCreate(state)
         Jobs.init(this)
         screen = WebView(this)
-        screen.setBackgroundColor(Color.rgb(15, 20, 25))
+        screen.setBackgroundColor(Color.rgb(11, 16, 22))
         screen.setOnApplyWindowInsetsListener { view, w ->
             val insets = if (Build.VERSION.SDK_INT >= 30) {
                 w.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -122,8 +122,15 @@ class Main : Activity() {
                 runOnUiThread { if (!isDestroyed) screen.evaluateJavascript("window.versionResult(" + JSONObject.quote(latest) + ")",null) }
             }.start()
         }
+        private fun safely(action: () -> Unit) {
+            runOnUiThread {
+                try { action() } catch (_: RuntimeException) {
+                    Toast.makeText(this@Main,"Toimintoa ei voitu avata.",Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
         @JavascriptInterface fun releases() {
-            runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml"))) }
+            safely { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/joonaduuniagentti-lgtm/Tube/actions/workflows/build.yml"))) }
         }
         @JavascriptInterface fun folder(): String {
             val raw = getSharedPreferences("settings",0).getString("folder",null) ?: return "Lataukset / Tube"
@@ -131,11 +138,11 @@ class Main : Activity() {
         }
         @JavascriptInterface fun choose(reset: Boolean) {
             if (reset) getSharedPreferences("settings",0).edit().remove("folder").apply()
-            else runOnUiThread { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            else safely { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 .addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION),11) }
         }
         @JavascriptInterface fun repair(compatible: Boolean) {
-            runOnUiThread {
+            safely {
                 val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     type = "video/*"
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -145,11 +152,13 @@ class Main : Activity() {
             }
         }
         @JavascriptInterface fun dropLookup(token: String) {
-            runOnUiThread { Jobs.dropLookup(token) }
+            safely { Jobs.dropLookup(token) }
         }
         @JavascriptInterface fun pause(id: String) = Jobs.pause(id)
         @JavascriptInterface fun resume(id: String) {
-            runOnUiThread { Jobs.resume(id)?.let { startTasks(JSONArray().put(it)) } }
+            safely { Jobs.resume(id)?.let {
+                try { startTasks(JSONArray().put(it)) } catch (e: RuntimeException) { Jobs.pause(id); throw e }
+            } }
         }
         @JavascriptInterface fun list() = Jobs.list()
         @JavascriptInterface fun clear() = Jobs.clear()
@@ -216,7 +225,7 @@ object Jobs {
     @Volatile var preview = ""
     @Volatile var previewId = ""
     private lateinit var root: File
-    private var pipe: Pair<String,java.lang.Process>? = null
+    private val pipes = mutableMapOf<String,java.lang.Process>()
 
     @Synchronized fun init(context: Context) {
         if (::prefs.isInitialized) return
@@ -228,6 +237,10 @@ object Jobs {
             if (j.optString("state") in active) j.put("state","paused").put("detail","Tauolla")
             rows.add(j)
         }
+        // Only inspect pre-existing work directories. Never race newly queued jobs.
+        val retained = rows.filter { it.optString("state") in active }.map { it.optString("id") }.toSet()
+        val stale = root.listFiles()?.filter { it.isDirectory && it.name !in retained }.orEmpty()
+        if (stale.isNotEmpty()) Thread { stale.forEach { it.deleteRecursively() } }.start()
     }
     private fun save() {
         while (rows.count { it.optString("state") !in active } > 30) {
@@ -249,7 +262,7 @@ object Jobs {
     }
     @Synchronized fun list() = JSONArray(rows).toString()
     @Synchronized fun uri(id: String): Uri? = row(id)?.optString("uri")?.takeIf { it.startsWith("content://") }?.let { Uri.parse(it) }
-    @Synchronized fun clear() { rows.removeAll { it.optString("state") !in active }; save() }
+    @Synchronized fun clear() { preview = ""; previewId = ""; rows.removeAll { it.optString("state") !in active }; save() }
     @Synchronized fun live(id: String) = row(id)?.optString("state") in setOf("running","queue")
     @Synchronized fun set(id: String, state: String, detail: String, percent: Int = -1, uri: Uri? = null): Boolean {
         if (!live(id) && !(row(id)?.optString("state") == "pausing" && state == "paused")) return false
@@ -262,11 +275,11 @@ object Jobs {
     }
 
     @Synchronized fun attach(id: String, p: java.lang.Process) {
-        pipe = id to p
+        pipes[id] = p
         if (!live(id)) signal(id, row(id)?.optString("state")=="pausing")
     }
     private fun signal(id: String, pause: Boolean) {
-        val p = pipe?.takeIf { it.first == id }?.second ?: return
+        val p = pipes[id] ?: return
         runCatching { p.outputStream.write(("{\"pause\":" + pause + "}\n").toByteArray()); p.outputStream.flush() }
     }
     @Synchronized fun pause(id: String) {
@@ -288,14 +301,17 @@ object Jobs {
     @Synchronized fun cancel(id: String) {
         val job = row(id) ?: return
         if (job.optString("state") !in active) return
-        if (job.optString("state")=="paused") Thread { File(root,id).deleteRecursively() }.start()
+        if (job.optString("state") in setOf("paused","queue")) Thread { File(root,id).deleteRecursively() }.start()
         job.remove("input")
         job.put("state","cancel").put("detail","Peruttu")
         save()
         signal(id,false)
     }
+    @Synchronized fun suspendAll() {
+        rows.toList().forEach { pause(it.getString("id")) }
+    }
     @Synchronized fun finish(id: String): Boolean {
-        if (pipe?.first == id) pipe = null
+        pipes.remove(id)
         if (row(id)?.optString("state")=="pausing") set(id,"paused","Tauolla")
         return row(id)?.optString("state")=="paused"
     }

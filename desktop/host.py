@@ -1,4 +1,5 @@
 import base64
+import http.client
 import uuid
 import urllib.request
 import urllib.parse
@@ -116,12 +117,14 @@ def arguments(job, folder):
     args = PROFILES["base"] + ["--match-filters","!is_live"] + [s.replace("@", str(quality)) for s in PROFILES[profile]]
     if job.get("link"):
         args += ["--playlist-items","1"]
-        if link.startswith("https://www.bilibili.com/video/"):
+        if any(host == d or host.endswith("."+d) for host in [web_host(link)] for d in ("bilibili.com","bilibili.tv","b23.tv","bili2233.cn")):
             args.append("--check-formats")
         if profile in ("mp4","mkv","silent"):
             i = args.index("-f")+1
             q = f"[height<=?{quality}]"
             args[i] = f"bv*{q}+ba/b{q}/bv{q}" if profile!="silent" else f"bv*{q}"
+    if job.get("verify") and not job.get("link"):
+        args[args.index("-f")+1]=f"bv[height<={quality}]"
     if profile in ("mp4","mkv","silent"):
         args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
     if fmt in ("mp4","mkv"):
@@ -137,13 +140,16 @@ def arguments(job, folder):
             name = "av01" if codec=="av1" else "hevc"
             args[args.index("-S")+1] = "height,width,vcodec:"+name+",quality,fps,br"
     caps = job.get("caps") or {}
-    if job.get("link") and fmt in ("mp4","mkv") and codec=="source" and job.get("policy","auto")=="auto" and caps:
+    if fmt in ("mp4","mkv") and codec=="source" and job.get("policy","auto")=="auto" and caps:
         for name,tag in (("h264","avc"),("av1","av01"),("vp9","vp9"),("hevc","hevc")):
             if caps.get(name+"30",0)>=quality:
                 args[args.index("-S")+1] = "height,width,+codec:"+tag+":m4a,quality,fps,br"
                 break
     if job.get("checkTracks") and "--check-formats" not in args:
         args.append("--check-formats")
+    if fmt in ("mp4","mkv") and not job.get("mute"):
+        # Observe the actual extraction even when a UI lookup hasn't completed.
+        args += ["--progress","--print","before_dl:TUBE_AUDIO=%(acodec)j|%(formats.:.acodec)j"]
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
@@ -163,7 +169,7 @@ def arguments(job, folder):
             args.append("--embed-metadata")
         if job.get("subs") and fmt in ("mp4", "mkv"):
             args += PROFILES["subs"]
-    template = str(folder).replace("%", "%%") + os.sep + "%(title).65B [%(id)s]" + stamp + ".%(ext)s"
+    template = str(folder).replace("%", "%%") + os.sep + "%(title).65B [%(id).40B]" + stamp + ".%(ext)s"
     return args + ["--encoding", "utf-8", "-o", template, link]
 
 
@@ -237,6 +243,8 @@ def download_error(lines):
 
 
 def diagnosis(raw):
+    if re.search(r"(?i)\b(?:bot|log in|sign in)\b",raw):
+        return "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."
     status = re.search(r"(?i)\b(?:HTTP(?: error)?|server returned|status(?: code)?)\s*[:=]?\s*(403|429)\b",raw)
     if status:
         return ("Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa." if status[1]=="403" else
@@ -249,14 +257,14 @@ def diagnosis(raw):
         (("http error 404","http error 410"),"Videota ei löytynyt. Tarkista linkki."),
         (("http error 401","members-only","only available to registered"),"Video edellyttää kirjautumista tai tilausta."),
         (("drm protected","drm-protected","protected by drm","drm protection"),"Suojattua videota ei voi tallentaa."),
-        (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
+        (("login required","logged-in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
         (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
         (("http error 412","precondition failed"),"Palvelu hylkäsi pyynnön (412). Kokeile myöhemmin uudelleen."),
         (("forbidden",), "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."),
         (("too many requests",), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
-        (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
+        (("private video","video is private","login required"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
         (("requested format","no video formats"), "Valittu laatu ei ole saatavilla. Vaihda muotoa tai enimmäislaatua."),
-        (("disk full", "no space", "errno 28"), "Tila loppui. Vapauta tilaa myös väliaikaisille tiedostoille."),
+        (("disk full", "disk quota exceeded", "no space", "errno 28"), "Tila loppui. Vapauta tilaa myös väliaikaisille tiedostoille."),
         (("permission denied", "read-only"), "Tarkista tallennuskansion käyttöoikeudet."),
         (("timeout", "timed out", "network", "resolve", "unreachable"), "Verkkoyhteys katkesi. Tarkista yhteys ja yritä uudelleen."),
         (("encoder", "decoder", "codec"), "Koodekki ei ole käytettävissä. Kokeile MP4-muotoa tai nopeaa rajausta."),
@@ -321,8 +329,6 @@ def summary(info):
     data = inspect_video(info,0,False)
     data.update(author=str(info.get("uploader") or info.get("channel") or "")[:100],
                 **source_info(info))
-    if not data["title"] or data["title"].lower().startswith(("https://","http://")):
-        data["title"]="Video"
     thumbs = [info.get("thumbnail")]+[t.get("url") for t in reversed(info.get("thumbnails") or [])]
     tried = 0
     for url in dict.fromkeys(thumbs):
@@ -337,7 +343,7 @@ def summary(info):
         try:
             data["cover"]=image(url)
             break
-        except (ValueError,OSError):
+        except (ValueError,OSError,http.client.HTTPException):
             tried += 1
             if tried>=2:
                 break
@@ -356,6 +362,8 @@ def inspect_video(info, start, pictures=True):
         if rate:
             rates.append([int(f["height"]),round(rate),f["ext"]])
     data = dict(title=str(info.get("title",""))[:160],duration=round(seconds*1000),rates=rates[:100])
+    if not data["title"] or data["title"].lower().startswith(("https://","http://")):
+        data["title"]="Video"
     if not seconds or not pictures:
         return data
     sheets = [f for f in formats if f.get("protocol") == "mhtml" and f.get("fragments") and f.get("columns") and f.get("rows")]
@@ -407,7 +415,7 @@ class ThumbnailRedirect(urllib.request.HTTPRedirectHandler):
 
 def image(url):
     public_host(web_host(url))
-    with urllib.request.build_opener(ThumbnailRedirect).open(url,timeout=5) as result:
+    with urllib.request.build_opener(ThumbnailRedirect).open(urllib.request.Request(url,headers={"User-Agent":"Tube/4.3"}),timeout=5) as result:
         content = result.read(420001)
         if len(content)>420000 or not (content.startswith((b"\xff\xd8",b"\x89PNG\r\n\x1a\n")) or
                 content.startswith(b"RIFF") and content[8:12]==b"WEBP"):
@@ -430,6 +438,46 @@ def join_args(files, target):
     return ["-f","concat","-safe","1","-i",str(listing),"-c","copy",str(target)]
 
 
+def join_video(ff,files,target,command,job):
+    # A concat demuxer cannot safely mix e.g. 90 kHz and 12 kHz tracks.
+    info = [media.probe(ff,f,command) for f in files]
+    expected = sum(item[0] for item in info)
+    counts = {len(item[2]) for item in info}
+    if not job.get("mute") and len(counts)>1:
+        raise media.TimingError("Koosteen osissa on eri määrä ääniraitoja.")
+    signatures = {(v.split("Video: ")[-1],tuple(a)) for _,v,a,_ in info}
+    if len(signatures)==1 and len(counts)==1:
+        try:
+            command(ff+join_args(files,target))
+            media.audit(ff,target,command,expected,len(info[0][2]))
+            return
+        except RuntimeError:
+            pass
+    if job.get("codec")=="hdr" or (not job.get("mute") and max(counts)>1):
+        raise RuntimeError("Koosteen raidat eivät sovi yhteen. Tallenna välit erikseen.")
+    size = re.search(r"(\d{2,5})x(\d{2,5})",info[0][1])
+    if not size:
+        raise RuntimeError("Koosteen kuvakokoa ei tunnistettu.")
+    w,h = (int(x)+(int(x)%2) for x in size.groups())
+    audio = int(not job.get("mute") and 1 in counts)
+    args = ff+["-filter_complex_threads","1"]
+    filters,labels = [],[]
+    for i,f in enumerate(files):
+        args += media.inputs(f)
+        filters.append(f"[{i}:V:0]scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                       f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS[v{i}]")
+        labels.append(f"[v{i}]")
+        if audio:
+            filters.append(f"[{i}:a:0]aresample=48000,asetpts=PTS-STARTPTS[a{i}]")
+            labels.append(f"[a{i}]")
+    filters.append("".join(labels)+f"concat=n={len(files)}:v=1:a={audio}[v]"+("[a]" if audio else ""))
+    args += ["-filter_complex",";".join(filters),"-map","[v]"]
+    if audio:
+        args += ["-map","[a]","-c:a","aac","-b:a","192k"]
+    command(args+media.ENCODE[:-2]+["-fps_mode","vfr",str(target)])
+    media.timeline(ff,target,command).verify(expected,audio)
+
+
 def execute(job, tools, out, control, work):
     work.mkdir(parents=True,exist_ok=True)
     env = os.environ.copy()
@@ -441,6 +489,16 @@ def execute(job, tools, out, control, work):
     else:
         base = [tools["yt-dlp"], "--ffmpeg-location", str(Path(ffmpeg).parent),
                 "--js-runtimes","deno:"+tools["deno"]]
+    if job.get("format")=="update" and not MOBILE:
+        if not (WINDOWS and BUNDLED):
+            raise RuntimeError("Päivitä yt-dlp samalla tavalla kuin asensit sen.")
+        try:
+            subprocess.run([tools["yt-dlp"],"--ignore-config","-U"],check=True,
+                           timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            version = subprocess.check_output([tools["yt-dlp"],"--ignore-config","--version"],timeout=20,text=True)
+        except subprocess.SubprocessError as exc:
+            raise RuntimeError("Moottorin päivitys ei onnistunut. Tarkista verkkoyhteys.") from exc
+        return version.strip()
     def check():
         if control:
             raise Interrupted(control[0])
@@ -464,14 +522,24 @@ def execute(job, tools, out, control, work):
             for line in proc.stdout:
                 if feed: feed(line)
                 if trace and len(lines)<128 and (
-                        re.match(r"^\s*(Duration:|Stream #0:|Stream mapping:|#tb|0,)",line)
+                        re.match(r"^\s*(Duration:|Output #0|Stream #0:|Stream mapping:|#tb|0,)",line)
                         or re.search(r"timestamps are unset|monoton|invalid dts|corrupt input",line,re.I)):
                     lines.append(line[:1200])
+                if line.startswith("TUBE_AUDIO="):
+                    for value in line[11:].split("|"):
+                        try:
+                            parsed = json.loads(value)
+                        except ValueError:
+                            continue
+                        codecs = parsed if isinstance(parsed,list) else [parsed]
+                        if any(codec_name(c) for c in codecs if c not in ("NA","unknown")):
+                            job["expectAudio"] = True
+                    continue
                 if capture and line.startswith("{"):
                     output = json.loads(line)
                     continue
                 if line.strip() and (not diagnostics or re.search(
-                        r"error|failed|invalid|unknown |not found|no space|server returned|forbidden|denied|timed out|sign in|drm",line,re.I)):
+                        r"error|failed|invalid|unknown |not found|no space|server returned|forbidden|denied|timed out|sign in|drm|too many requests|HTTP [45]|video is private|unavailable|quota exceeded|login required|log in|not available|corrupt|unauthorized",line,re.I)):
                     diagnostics.append(line.strip()[:1000])
                     diagnostics = diagnostics[-16:]
                 progress = re.search(r"\[download\]\s+([\d.]+)%",line)
@@ -573,6 +641,8 @@ def execute(job, tools, out, control, work):
         data.update(metadata)
         if job.get("play") or job.get("link") and not data["duration"]:
             start = job["start"]
+            if 0 < data["duration"]-start < 250:
+                start = min(start,max(0,data["duration"]-6000))
             end = min(start+6000,data["duration"] or start+6000)
             if end<=start:
                 raise ValueError("Valitse aikaisempi aloituskohta.")
@@ -612,9 +682,13 @@ def execute(job, tools, out, control, work):
         if job.get("codec","source")!="source":
             raise ValueError("Valitse alkuperäinen koodekki älyleikkaukseen.")
         job["copied"] = 0
-    def window_source(folder,a,b):
+    def window_source(folder,a,b,anchor=False):
         folder.mkdir(exist_ok=True)
         left,right = max(0,a-4000), -1 if b<0 else min(359999999,b+4000)
+        if anchor:
+            left = 0
+        if not left and right < 0:
+            raise RuntimeError("Rajaus vaatii koko lähteen. Vahvista lataus erikseen.")
         spec = dict(job,format="mp4",start=left,end=right,exact=False,meta=False,subs=False,window=True)
         window = arguments(spec,folder)
         window[window.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"range.%(ext)s"
@@ -625,7 +699,13 @@ def execute(job, tools, out, control, work):
         path = folder/"range.mp4"
         if not path.is_file():
             raise RuntimeError("Ajallista hakua ei tueta.")
-        return media.normalize(ff,path,folder/"local.mp4",command,left,a,b,job.get("mute"))
+        try:
+            return media.normalize(ff,path,folder/"local.mp4",command,left,a,b,job.get("mute"))
+        except media.NeedOrigin:
+            if anchor or left>30000 or b<0:
+                raise
+            report("running","Tarkistetaan leikkeen alku videon alusta…")
+            return window_source(folder,a,b,True)
 
     def full_source():
         folder = work/"source"
@@ -636,7 +716,7 @@ def execute(job, tools, out, control, work):
         opts[opts.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"source.%(ext)s"
         # Let the native downloader fetch the tracks without a remote FFmpeg seek.
         pos = opts.index("--remux-video")
-        opts[pos:pos+2] = ["--downloader","native","--fixup","never"]
+        opts[pos:pos+2] = ["--downloader","native","--fixup","detect_or_warn"]
         command(base+opts)
         source = next((p for p in folder.iterdir() if p.stem=="source" and p.suffix.lower() in
                        (".mp4",".webm",".mkv",".mov",".m4v",".ts") and p.stat().st_size),None)
@@ -663,6 +743,8 @@ def execute(job, tools, out, control, work):
         check()
         a,b = piece["start"],piece["end"]
         if fmt == "jpg":
+            if a>=359999999:
+                raise ValueError("Valitse kuvalle aikaisempi ajankohta.")
             b = min(a+1500,359999999)
         if fmt == "gif" and not 100 <= b-a <= 30000:
             raise ValueError("GIF-leikkeen sallittu kesto on 0,1–30 s.")
@@ -676,24 +758,34 @@ def execute(job, tools, out, control, work):
             args[args.index("-o")+1] = str(sub).replace("%","%%") + os.sep + "part.%(ext)s"
         stem = "part" if len(pieces)>1 else job["key"]+f" [{a}-{b if b>=0 else ''}]"
         cutfile = sub/(stem+"."+fmt)
+        ready = sub/"ready"
+        if ready.is_file():
+            marker = ready.read_text(encoding="utf-8")
+            if marker == "audio":
+                job["expectAudio"] = True
+            if cutfile.is_file() and cutfile.stat().st_size:
+                completed(cutfile)
+                continue
+        def completed(file):
+            files.append(file)
+            ready.write_text("audio" if job.get("expectAudio") else "done",encoding="utf-8")
         if local:
             if source is None:
                 source = full_source()
             render(source,cutfile,a,b)
-            files.append(cutfile)
+            completed(cutfile)
             continue
         if smart:
             report("running","Haetaan leikkeen ympäriltä enintään 4 s lisäaikaa…")
             try:
                 file,offset = window_source(sub/"window",a,b)
                 job["copied"] += media.cut(ff,file,cutfile,a-offset,-1 if b<0 else b-offset,command,report)
-                files.append(cutfile)
+                completed(cutfile)
                 continue
             except RuntimeError as err:
                 if any(k in str(err) for k in ("kirjautum","esti pyynnön","Tila loppui","rajoittaa","Suojattua")):
                     raise
                 report("running","Yritetään tarkkaa rajausta suoraan valitulta väliltä…")
-        ready = sub/"ready"
         if not ready.exists():
             for previous in sub.iterdir():
                 if previous.is_file() and (a or b>=0 or not previous.stat().st_size):
@@ -723,7 +815,7 @@ def execute(job, tools, out, control, work):
                     rendered.add(i)
                 except RuntimeError as second:
                     raise RuntimeError(f"Rajaus epäonnistui. {err} Uusintayritys: {second}") from second
-                files.append(cutfile)
+                completed(cutfile)
                 continue
         candidates = [p for p in sub.glob("*."+ext) if p.is_file() and p.stat().st_size>0]
         if not candidates:
@@ -732,9 +824,8 @@ def execute(job, tools, out, control, work):
         final = [p for p in candidates if not re.search(r"\.f[\w-]+$",p.stem)]
         if len(final)!=1:
             raise RuntimeError("Valmista tiedostoa ei voitu tunnistaa. Yritä latausta uudelleen.")
-        files.append(final[0])
-        ready.touch()
-    if MOBILE and fmt in ("mp4","mkv") and job.get("exact"):
+        completed(final[0])
+    if fmt in ("mp4","mkv") and job.get("exact"):
         # Check each requested interval before concatenation. Two bad edges can
         # otherwise cancel out in the total duration of a compilation.
         for i,piece in enumerate(pieces):
@@ -742,11 +833,13 @@ def execute(job, tools, out, control, work):
             a,b = piece["start"],piece["end"]
             if not a and b<0:
                 continue
-            clock = media.timeline(ff,files[i],command)
-            if job.get("mute"):
-                clock.tracks = {0:clock.tracks[0]} if 0 in clock.tracks else {}
-            need_audio = not job.get("mute") and (job.get("expectAudio") or len(clock.tracks)>1)
+            need_audio = not job.get("mute") and job.get("expectAudio")
             try:
+                clock = media.timeline(ff,files[i],command)
+                if job.get("mute"):
+                    clock.tracks = {0:clock.tracks[0]} if 0 in clock.tracks else {}
+                elif len(clock.tracks)>1:
+                    need_audio = True
                 media.check_clip(clock,a,b,need_audio)
             except media.TimingError as mismatch:
                 if local or i in rendered:
@@ -768,7 +861,10 @@ def execute(job, tools, out, control, work):
     if len(files)>1:
         report("running","Yhdistetään…")
         result = work / (job["key"]+"-kooste."+fmt)
-        command(ff+join_args(files,result))
+        if fmt in ("mp4","mkv"):
+            join_video(ff,files,result,command,job)
+        else:
+            command(ff+join_args(files,result))
     elif fmt in ("gif","jpg"):
         report("running","Muunnetaan…")
         result = work / (files[0].stem+"."+fmt)
@@ -796,6 +892,13 @@ def execute(job, tools, out, control, work):
 
 
 def main():
+    try:
+        run_job()
+    except Exception as exc:
+        report("error",diagnosis(str(exc)))
+
+
+def run_job():
     if WINDOWS:
         import msvcrt
         for stream in (sys.stdin,sys.stdout):
@@ -826,9 +929,13 @@ def main():
             return report("error","Asenna Pythonin Tk-tuki ensin.")
         root = tkinter.Tk()
         root.withdraw()
-        path = filedialog.askdirectory(mustexist=True)
-        root.destroy()
+        try:
+            root.attributes("-topmost",True)
+            path = filedialog.askdirectory(mustexist=True,parent=root)
+        finally:
+            root.destroy()
         if path:
+            config.mkdir(mode=0o700,parents=True,exist_ok=True)
             (config/"folder").write_text(path,encoding="utf-8")
         return report("done",path)
     control = []
@@ -854,7 +961,9 @@ def main():
             if (config/"folder").exists():
                 out = Path((config/"folder").read_text(encoding="utf-8"))
         result = execute(job,tools,out,control,work)
-        if result == "verified":
+        if job.get("format")=="update":
+            report("done","Moottori · "+result,100)
+        elif result == "verified":
             report("done","Testi onnistui. Kuvavirta ladattiin ja avattiin.",100)
         elif isinstance(result,dict):
             report("done","Valmis",100,preview=result)

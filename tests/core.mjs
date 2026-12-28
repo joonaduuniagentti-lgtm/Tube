@@ -122,3 +122,12 @@ test('public pages and media time fragments',()=>{
                   'https://.bad.example.org/path','http://foo.com/test','https://host.example.org/','https://site.org/'+'x'.repeat(4096)])
     assert.throws(()=>parse(s))
 })
+
+test('shared times',()=>{
+  const base='https://youtu.be/Ab_01234-56'
+  for (const [t,n] of [['1M30S',90000],['1m30',90000],['12.5s',12500],['1:02.5',62500]])
+    assert.equal(parse(base+'?t='+t).start,n)
+  assert.equal(parse(base+']').key,'Ab_01234-56')
+  for (const suffix of ['?t=abc','?t=10&end=5','#t=10,10'])
+    assert.ok(parse(base+suffix).invalidTime)
+})

@@ -15,6 +15,9 @@ import java.util.concurrent.Executors
 
 class Worker : Service() {
     private val pool = Executors.newSingleThreadExecutor()
+    private val previews = Executors.newSingleThreadExecutor()
+    private var pending = 0
+    private var latestStart = 0
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private val root by lazy { File(noBackupFilesDir,"work") }
     @Volatile private var current = ""
@@ -36,21 +39,37 @@ class Worker : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1, note("Valmistellaan…",-1))
+        if (pending==0) startForeground(1, note("Valmistellaan…",-1))
+        latestStart = startId
         val data = JSONArray(intent?.getStringExtra("tasks") ?: "[]")
         for (i in 0 until data.length()) {
             val job = data.getJSONObject(i)
             Jobs.add(job)
-            pool.execute { runTask(job) }
+            val executor = if (job.optString("format")=="preview") previews else pool
+            pending++
+            try {
+                executor.execute {
+                    try { runTask(job) }
+                    finally {
+                        Handler(mainLooper).post {
+                            pending--
+                            if (pending==0) stopSelfResult(latestStart)
+                        }
+                    }
+                }
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                pending--
+                Jobs.pause(job.getString("id"))
+            }
         }
-        pool.execute { Handler(mainLooper).post { stopSelfResult(startId) } }
+        if (pending==0) stopSelfResult(startId)
         return START_NOT_STICKY
     }
 
     private fun progress(id: String, text: String, percent: Int = -1) {
         if (!Jobs.set(id,"running",text,percent)) return
         val now = SystemClock.elapsedRealtime()
-        if (now - last > 850) {
+        if ((current.isEmpty() || current==id) && now - last > 850) {
             last = now
             notifications.notify(1,note(text,percent))
         }
@@ -59,31 +78,33 @@ class Worker : Service() {
     private fun runTask(j: JSONObject) {
         val id = j.getString("id")
         if (!Jobs.live(id)) return
-        current = id
+        if (j.optString("format")!="preview") current = id
         val dir = File(root,id)
         val power = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Tube:Work")
         try {
             power.acquire(2 * 60 * 60 * 1000L)
             progress(id,"Valmistellaan…")
-            YoutubeDL.init(this)
-            FFmpeg.init(this)
-            if (!Jobs.live(id)) return
-            val settings = getSharedPreferences("engine", MODE_PRIVATE)
-            val youtube = j.has("key") && !j.has("link") && j.optString("format") != "preview"
-            if (youtube && !BuildConfig.DEBUG && !settings.getBoolean("updated",false)) {
-                progress(id,"Tarkistetaan latausmoottorin päivitys…")
-                runCatching {
+            synchronized(this) {
+                YoutubeDL.init(this)
+                FFmpeg.init(this)
+                if (!Jobs.live(id)) return
+                val settings = getSharedPreferences("engine", MODE_PRIVATE)
+                val youtube = j.has("key") && !j.has("link") && j.optString("format") != "preview"
+                if (youtube && !BuildConfig.DEBUG && !settings.getBoolean("updated",false)) {
+                    progress(id,"Tarkistetaan latausmoottorin päivitys…")
+                    runCatching {
+                        YoutubeDL.updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
+                        settings.edit().putBoolean("updated",true).apply()
+                    }
+                    if (!Jobs.live(id)) return
+                }
+                if (j.getString("format") == "update") {
+                    progress(id,"Tarkistetaan päivitystä…")
                     YoutubeDL.updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
                     settings.edit().putBoolean("updated",true).apply()
+                    Jobs.set(id,"done","Ajan tasalla " + YoutubeDL.versionName(this).orEmpty(),100)
+                    return
                 }
-                if (!Jobs.live(id)) return
-            }
-            if (j.getString("format") == "update") {
-                progress(id,"Tarkistetaan päivitystä…")
-                YoutubeDL.updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
-                settings.edit().putBoolean("updated",true).apply()
-                Jobs.set(id,"done","Ajan tasalla " + YoutubeDL.versionName(this).orEmpty(),100)
-                return
             }
             if (j.getString("format") == "repair") {
                 dir.mkdirs()
@@ -106,7 +127,7 @@ class Worker : Service() {
                     check(part.length()>0 && part.renameTo(staged)) { "Videota ei voitu lukea." }
                 }
             }
-            val tools = File(noBackupFilesDir,"engine").apply { mkdirs() }
+            val tools = File(dir,"engine").apply { mkdirs() }
             for (name in listOf("host.py","media.py","profiles.json")) {
                 assets.open(name).use { input -> File(tools,name).outputStream().use { input.copyTo(it) } }
             }
@@ -115,7 +136,7 @@ class Worker : Service() {
             val base = File(noBackupFilesDir,YoutubeDL.baseName)
             val home = File(base,"packages/python/usr").absolutePath
             val pb = ProcessBuilder("$bin/libpython.so","-u",File(tools,"host.py").absolutePath)
-                .directory(root).redirectErrorStream(true)
+                .directory(root).redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
             pb.environment().apply {
                 put("LD_LIBRARY_PATH","$home/lib:$base/packages/ffmpeg/usr/lib")
                 put("SSL_CERT_FILE","$home/etc/tls/cert.pem")
@@ -177,18 +198,21 @@ class Worker : Service() {
             Jobs.set(id,"error",detail)
         } finally {
             if (power.isHeld) power.release()
-            current = ""
+            if (current==id) current = ""
             if (!Jobs.finish(id)) dir.deleteRecursively()
         }
     }
 
     private fun publish(file: File, id: String) {
         val raw = getSharedPreferences("settings",0).getString("folder",null)
-        val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
+        val type = when (file.extension) {
+            "mkv" -> "video/x-matroska"
+            "opus" -> "audio/ogg"
+            else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension) ?: "application/octet-stream"
+        }
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME,file.name)
-            put(MediaStore.MediaColumns.MIME_TYPE,MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension)
-                ?: "application/octet-stream")
+            put(MediaStore.MediaColumns.MIME_TYPE,type)
             put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS + "/Tube")
             put(MediaStore.MediaColumns.IS_PENDING,1)
         }
@@ -222,18 +246,20 @@ class Worker : Service() {
             if (raw == null) check(contentResolver.update(uri,values,null,null) > 0)
             done = Jobs.set(id,"done","Valmis · "+file.name,100,uri)
         } finally {
-            if (!done) { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }
+            if (!done) runCatching { if (raw == null) contentResolver.delete(uri,null,null) else DocumentsContract.deleteDocument(contentResolver,uri) }
         }
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        if (current.isNotEmpty()) Jobs.pause(current)
+        Jobs.suspendAll()
+        previews.shutdownNow()
         pool.shutdownNow()
         stopSelf()
     }
 
     override fun onDestroy() {
-        if (current.isNotEmpty()) Jobs.cancel(current)
+        if (pending>0) Jobs.suspendAll()
+        previews.shutdownNow()
         pool.shutdownNow()
         super.onDestroy()
     }

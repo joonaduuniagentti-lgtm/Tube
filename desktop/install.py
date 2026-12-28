@@ -13,7 +13,7 @@ HOME = Path.home()
 
 
 def install():
-    tools = {name: shutil.which(name) for name in ("yt-dlp", "ffmpeg", "ffprobe", "deno")}
+    tools = {name: shutil.which(name) for name in ("yt-dlp", "ffmpeg", "deno")}
     missing = [k for k, v in tools.items() if not v]
     if missing:
         sys.exit("Puuttuu PATHista: " + ", ".join(missing))
@@ -35,7 +35,7 @@ def install():
     launcher = directory / (NAME + (".bat" if windows else ".sh"))
     host = ROOT / "host.py"
     if windows:
-        command = f'@echo off\n"{sys.executable}" -I "{host}"\n'
+        command = f'@echo off\nsetlocal DisableDelayedExpansion\n"{sys.executable}" -I "{host}"\n'
         launcher.write_text(command.replace("%","%%"), encoding="mbcs")
     else:
         command = "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", str(host)]) + "\n"
@@ -47,8 +47,9 @@ def install():
     if windows:
         import winreg
         path = r"Software\Google\Chrome\NativeMessagingHosts" + "\\" + NAME
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as handle:
-            winreg.SetValueEx(handle, "", 0, winreg.REG_SZ, str(manifest))
+        for key in [path,path.replace("Google\\Chrome","BraveSoftware\\Brave-Browser")]:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                winreg.SetValueEx(handle, "", 0, winreg.REG_SZ, str(manifest))
     print("Tube OK", identifier)
 
 

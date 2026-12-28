@@ -19,7 +19,7 @@
  ],
  "mp4": [
   "-f",
-  "bv*[height<=@]+ba/b[height<=@]",
+  "bv*[height<=@]+ba/b[height<=@]/bv[height<=@]",
   "--merge-output-format",
   "mp4",
   "--remux-video",
@@ -27,7 +27,7 @@
  ],
  "mkv": [
   "-f",
-  "bv*[height<=@]+ba/b[height<=@]",
+  "bv*[height<=@]+ba/b[height<=@]/bv[height<=@]",
   "--merge-output-format",
   "mkv",
   "--remux-video",
@@ -65,7 +65,7 @@
  ],
  "silent": [
   "-f",
-  "bv[height<=@]",
+  "bv[height<=@]/bv*[height<=@]",
   "--remux-video",
   "mp4"
  ]

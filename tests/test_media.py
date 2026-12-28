@@ -169,6 +169,16 @@ class Media(unittest.TestCase):
                 result=engine.process_ie_result(dict(id="sample",title="sample",formats=formats,
                     extractor="test",extractor_key="Test",webpage_url="https://example.invalid/"),download=False)
                 return result["requested_formats"][0]["format_id"]
+        job = dict(key="Ab_01234-56",format="mp4",quality=360,start=0,end=-1)
+        for mute,audio in [(True,"mp4a.40.2"),(False,"none")]:
+            args=host.arguments(dict(job,mute=mute),Path("."))
+            params=yt_dlp.parse_options(args).ydl_opts
+            with yt_dlp.YoutubeDL(dict(params,quiet=True)) as engine:
+                single=dict(format_id="18",width=640,height=360,vcodec="avc1",acodec=audio,
+                            ext="mp4",url="https://example.invalid/single")
+                result=engine.process_ie_result(dict(id="s",title="s",formats=[single],
+                    extractor="test",extractor_key="Test",webpage_url=single["url"]),download=False)
+                self.assertEqual(result["format_id"],"18")
         self.assertEqual(choose("auto",4320,"hdr"),"hdr")
         self.assertEqual(choose("auto",1080,"av1"),"av1")
         self.assertEqual(choose("auto",1080),"avc")
@@ -239,7 +249,62 @@ class Media(unittest.TestCase):
             encoded=frames(out)
             self.assertEqual(len(encoded),120)
             self.assertEqual(encoded[36:84],frames(source)[48:96])
-            self.assertEqual(host.media.cut(ff,source,out,100,800,command,lambda *_:None),0)
+            def part(i):
+                folder=path/str(i)
+                folder.mkdir()
+                return folder/"part.mp4"
+            files=[part(0),part(1)]
+            out.rename(files[0])
+            self.assertEqual(host.media.cut(ff,source,files[1],100,800,command,lambda *_:None),0)
+            host.join_video(ff,files,out,command,{})
+            self.assertAlmostEqual(host.media.probe(ff,out,command)[0],5.7,delta=.1)
+            host.media.audit(ff,out,command,5.7,1)
+            sub=path/"a.srt"
+            sub.write_text("1\n00:00:00,000 --> 00:00:01,000\nTube\n")
+            mkv=path/"test.mkv"
+            command(ff+["-i",str(source),"-i",str(sub),"-c","copy",str(mkv)])
+            host.media.finish(mkv,out,"quality",ff,command,lambda *_:None,repair=True)
+            self.assertIn("mov_text",command(ff+["-v","info","-i",str(out),"-t","0","-f","null","-"]))
+            long_audio=path/"long.mp4"
+            command(ff+["-t","3","-i",str(source),"-i",str(source),"-map","0:v","-map","1:a","-c","copy",str(long_audio)])
+            host.media.finish(long_audio,out,"auto",ff,command,lambda *_:None,mute=True)
+            self.assertEqual(host.media.probe(ff,out,command)[2],[])
+
+    def test_log_order(self):
+        for tail in ["Output #0, null\nStream #0:1 Audio: aac\nStream mapping:",
+                     "Stream mapping:\nOutput #0, null\nStream #0:1 Audio: aac"]:
+            log = "Stream #0:0 Video: h264\nStream #0:1 Audio: aac\n"+tail
+            self.assertEqual(host.media.probe([],Path("clip"),lambda *a,**kw:log)[2],["aac"])
+        for text in ["Cannot map both video and audio streams","Error at bottom of frame","Catalog index damaged"]:
+            self.assertNotIn("kirjautum",host.diagnosis(text))
+        with self.assertRaises(host.media.TimingError):
+            host.media.Timeline().feed("0,NOPTS,0,1,1")
+        clock=host.media.Timeline()
+        for line in ["#tb 0: 1/1000","0,1000,1000,0,1","0,1100,2500,100,1","0,1200,1100,100,1"]:
+            clock.feed(line)
+        clock.verify(1.6,0)
+        import http.client
+        with patch.object(host,"image",side_effect=http.client.IncompleteRead(b"")):
+            data=host.summary(dict(title="ok",thumbnail="https://i.ytimg.com/test.jpg"))
+            self.assertEqual(data["title"],"ok")
+            self.assertNotIn("cover",data)
+
+    def test_choose(self):
+        import sys,types
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)
+            tk=types.SimpleNamespace(Tk=Mock(),filedialog=Mock())
+            tk.filedialog.askdirectory.return_value=temp
+            with patch.dict(sys.modules,tkinter=tk),patch.object(Path,"home",return_value=path), \
+                 patch.object(host,"read",return_value={"choose":True}),patch.object(host,"report") as report, \
+                 patch.object(host.os,"fdopen",return_value=None),patch.object(host.os,"dup",return_value=0):
+                host.main()
+                report.assert_called_with("done",temp)
+                self.assertEqual((path/".fi.tube.app/folder").read_text(),temp)
+                tk.filedialog.askdirectory.side_effect=OSError("test")
+                host.main()
+                report.assert_called_with("error","test")
 
     def test_lookup(self):
         item = dict(title="Esimerkki",uploader="Tekijä",duration=75.53,
@@ -352,6 +417,11 @@ class Media(unittest.TestCase):
     @patch.object(host,"MOBILE",True)
     @patch.object(host,"report")
     def test_mobile_sync(self,report):
+        for g in (24,120,250):
+            with self.subTest(gop=g):
+                self.sync_case(g)
+
+    def sync_case(self,g):
         import array
         import sys
         with tempfile.TemporaryDirectory() as temp:
@@ -362,7 +432,7 @@ class Media(unittest.TestCase):
             subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i",
                 f"color=black:s=320x240:r=24,drawbox=color=white:t=fill:enable='{gate}'",
                 "-f","lavfi","-i",f"anoisesrc=seed=17:r=48000,volume=0:enable='not({gate})'",
-                "-t","31","-c:v","libx264","-g","24","-c:a","aac",str(path/"sample.mp4")],check=True)
+                "-t","31","-c:v","libx264","-g",str(g),"-sc_threshold","0","-c:a","aac",str(path/"sample.mp4")],check=True)
             script=path/"transport.py"
             script.write_text("""
 import subprocess,sys

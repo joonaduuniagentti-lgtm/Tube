@@ -7,26 +7,38 @@ on:
         default: false
   push:
     branches: [main]
-    paths: ['app/**', 'ui/**', 'desktop/**', '*.gradle', 'tests/**']
+    paths: ['app/**', 'ui/**', 'desktop/**', '*.gradle', 'tests/**', '.github/workflows/build.yml']
 permissions:
   contents: read
 jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null
+          ffmpeg -version | head -1
+          PYTHONPATH=.:tests python3 -m unittest test_media
   windows:
     if: inputs.integration || contains(github.event.head_commit.message, '[win]')
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - run: python -m pip install -q pyinstaller
+      - run: python -m pip install -q pyinstaller==6.22.3
       - run: python -u tests/windows.py
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: TubeSetup
           path: dist/TubeSetup.exe
@@ -36,14 +48,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 7
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
       - run: |
           python3 -m venv "$RUNNER_TEMP/env"
           source "$RUNNER_TEMP/env/bin/activate"
-          pip -q install "yt-dlp[default]"
+          pip -q install "yt-dlp[default]==2026.12.12"
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           PYTHONPATH=. python3 tests/online.py ${{ contains(github.event.head_commit.message, '[public]') && 'File' || '' }}
   device:
@@ -51,14 +63,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '8.13'
       - name: Dependencies
@@ -73,7 +85,7 @@ jobs:
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -t 6 -c:v libx264 -g 12 -movflags +faststart "$RUNNER_TEMP/samples/sample.mp4"
           ffmpeg -loglevel error -f lavfi -i testsrc2=s=160x120:r=24 -f lavfi -i anullsrc -t 3 -c:v libaom-av1 -cpu-used 8 -c:a aac app/src/debug/assets/fixture.mp4
           echo '<html><head><title>Fixture</title></head><body><video controls src="/sample.mp4"></video></body></html>' > "$RUNNER_TEMP/samples/watch.html"
-          ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -f lavfi -i anullsrc -t 31 -c:v libx264 -preset veryfast -g 24 -c:a aac -movflags +faststart "$RUNNER_TEMP/samples/sync.mp4"
+          ffmpeg -loglevel error -f lavfi -i testsrc2=s=320x240:r=24 -f lavfi -i anullsrc -t 31 -c:v libx264 -preset veryfast -g 250 -sc_threshold 0 -c:a aac -movflags +faststart "$RUNNER_TEMP/samples/sync.mp4"
           ffmpeg -loglevel error -i "$RUNNER_TEMP/samples/sync.mp4" -an -c copy -movflags +faststart "$RUNNER_TEMP/samples/video.mp4"
           ffmpeg -loglevel error -i "$RUNNER_TEMP/samples/sync.mp4" -vn -c copy -movflags +faststart "$RUNNER_TEMP/samples/audio.m4a"
           touch app/src/debug/assets/fixture
@@ -84,7 +96,7 @@ jobs:
         run: |
           PYTHONPATH=.:tests python3 -c 'import sys,test_media; test_media.serve(sys.argv[1])' "$RUNNER_TEMP/samples" > "$RUNNER_TEMP/http.log" 2>&1 &
           gradle -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
-      - uses: reactivecircus/android-emulator-runner@v2
+      - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 34
           arch: x86_64
@@ -97,27 +109,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
           java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
         with:
           gradle-version: '8.13'
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
       - name: Verify and assemble
         env:
-          SIDE: ${{ secrets.TUBE_SIGNING == '' }}
+          SIDE: ${{ github.ref != 'refs/heads/main' || secrets.TUBE_SIGNING == '' }}
         run: |
           node --check ui/worker.js
           node --check ui/panel.js
           node --test tests/*.mjs
           python3 -m venv "$RUNNER_TEMP/env"
           source "$RUNNER_TEMP/env/bin/activate"
-          pip -q install "yt-dlp[default]"
+          pip -q install "yt-dlp[default]==2026.12.12"
           which ffprobe || (sudo apt-get update -qq && sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null)
           python3 -m unittest discover tests
           deactivate
@@ -141,12 +153,12 @@ jobs:
           fi
           "$tool" verify --print-certs Tube.apk
           sha256sum Tube.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Tube
           path: Tube.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Desktop
           path: |

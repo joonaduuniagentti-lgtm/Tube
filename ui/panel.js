@@ -4,7 +4,7 @@ const mobile = !!window.Tube
 const {range,parse,time} = Core
 const fields = ["format","quality","policy","smart","codec","hardware","adapt","exact","meta","subs","merge","mute","width","fps"]
 const cuts = () => [...$('rows').children]
-let clipping = false
+let clipping = false, autoGif = false
 let lastList = ''
 let activeKey = ''
 let activeRow, media, sheet, previewId
@@ -213,7 +213,7 @@ function showSummary(data) {
 film.onloadeddata=()=>{
   if (!media?.clip) return
   linkState('good','Esikatselu avautui')
-  if ($('cover').hidden) {
+  if ($('cover').hidden && film.videoWidth>0 && film.videoHeight>0) {
     const canvas=document.createElement('canvas')
     canvas.width=240
     canvas.height=Math.round(240*film.videoHeight/film.videoWidth)
@@ -330,10 +330,15 @@ function refresh() {
   const video = ['mp4','mkv'].includes(format())
   const gif=format()==='gif', still=format()==='jpg'
   $('full').parentElement.hidden=gif||still
+  if (!gif && autoGif) {
+    autoGif=false
+    clipping=false
+    $('rows').replaceChildren()
+  }
   if (still) clipping=false
   if (gif && !clipping) {
     clipping=true
-    if (!cuts().length) add('0:00','0:03')
+    if (!cuts().length) { add('0:00','0:03'); autoGif=true }
   }
   $('still').hidden=!still
   $('gif').hidden=!gif
@@ -371,7 +376,7 @@ function refresh() {
   $('hint').textContent = !$('exact').checked ? 'Nopea tila voi aloittaa hieman ennen valittua kohtaa.'
     : 'Tarkka rajaus voi viedä aikaa.'
   $('action').textContent = !clipping ? 'Lataa' : cuts().length > 1 ? 'Lataa ' + cuts().length + ' leikettä' : 'Lataa leike'
-  if (smart) $('hint').textContent='Hakee valitun välin ja enintään 4 s lisäaikaa molemmin puolin. Palvelin voi siirtää enemmän dataa.'
+  if (smart) $('hint').textContent='Hakee myös rajojen ympäristöä. Alun tarkistus voi vaatia lisädataa.'
   if (gif) $('hint').textContent='Valitse 0,1–30 sekunnin väli. Yksi GIF jokaista väliä kohti.'
   if (joined()) $('action').textContent='Yhdistä ja lataa'
   if (still) $('action').textContent='Tallenna kuva'
@@ -432,6 +437,7 @@ function add(a='',b='') {
   refresh()
 }
 window.receive = function(text,automatic=true) {
+  autoGif=false
   resetMedia()
   $('source').value = text
   $('rows').replaceChildren()
@@ -450,7 +456,11 @@ window.receive = function(text,automatic=true) {
     $('metaNote').hidden=!$('meta').disabled
     if (automatic) scheduleLookup()
     else linkState('', 'Linkki tunnistettu')
-    if (v.start || v.end !== -1) {
+    if (v.invalidTime) {
+      add('','')
+      mode(true)
+      warning('Linkin aika on virheellinen. Tarkista rajaus tai valitse Koko video.')
+    } else if (v.start || v.end !== -1) {
       add(time(v.start),v.end < 0 ? '' : time(v.end))
       mode(true)
     } else refresh()
@@ -472,7 +482,7 @@ async function send(action, value) {
 }
 function spec(r) {
   const {key,link,site}=parse($('source').value)
-  const expectAudio=mobile && media?.key===key && media.hasAudio===true
+  const expectAudio=media?.key===key && media.hasAudio===true
   return {key,link,site,expectAudio,caps:!$('adaptLine').hidden && $('adapt').checked?caps:{},format:$('format').value,quality:Number($('quality').value),
     smart:!$('smartLine').hidden && $('smart').checked,hardware:$('hardware').checked,
     codec:$('codecLine').hidden ? 'source' : $('codec').value,policy:$('policy').value,mute:format()==='mp4' && $('mute').checked,width:Number($('width').value),fps:Number($('fps').value),
@@ -541,7 +551,7 @@ function display(rows) {
       const {id,uri,path,detail,percent,state,...request}=job
       if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
           ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
-          /403|FFmpeg|rajaus|[Ää]äniraita|[Ll]eikke|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
+          /403|FFmpeg|rajaus|alkua ei voitu|aikajan|kesto muuttui|tyhjä tulos|mp4-indeksi|videosta tai äänestä|aikaväli|[Ää]äniraita|[Ll]eikke|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
         const retry=document.createElement('button')
         retry.className='localRetry'
         retry.textContent='Rajaa koko lähteestä…'
@@ -617,8 +627,8 @@ capabilities().catch(()=>{ $('device').textContent='Tukitietoja ei saatu.' })
 profiles()
 resetMedia()
 refresh()
+$('update').hidden = !mobile && !/Windows/i.test(navigator.userAgent)
 if (mobile) {
-  $('update').hidden = false
   const poll = () => {
     if (document.hidden) return
     display(JSON.parse(Tube.list()))
@@ -768,11 +778,11 @@ const topics = {
   subs:['Tekstitykset','Yrittää upottaa suomen- ja englanninkieliset tekstitykset koko MP4- tai MKV-videoon. Saatavuus riippuu lähteestä. Valitse tekstitys soittimessa, joka tukee sitä.'],
   estimate:['Lataus ja kokoarvio','Lataa lisää työn jonoon. Arvio koskee lopputiedostojen yhteiskokoa. Lataus ja käsittely voivat tarvita enemmän dataa ja väliaikaista tilaa. Tallennuskansion voit vaihtaa asetuksista.'],
   queueHead:['Jono ja historia','Tauko keskeyttää työn. Jatka voi joutua hakemaan keskeneräisen osuuden uudelleen. Peru lopettaa työn. Yritä uudelleen käyttää alkuperäisiä asetuksia. Jos muutat valintoja, käynnistä uusi lataus ylhäältä.\n\nTyhjennä historia poistaa päättyneiden töiden tiedot. Tallennetut tiedostot säilyvät.'],
-  fixMode:['Korjaa video','Uusi indeksi säilyttää kuvan ja äänen ja rakentaa MP4-tiedoston hakutiedot uudelleen. Jos kelaus yhä hyppää alkuun, kokeile H.264 + AAC -vaihtoehtoa. Korjaus tallentaa uuden kopion.'],
+  fixMode:['Korjaa video','Uusi indeksi säilyttää kuvan ja äänen. Tekstityksen muoto voi muuttua. Kuvatekstityksillä tulos voi olla MKV. Jos kelaus yhä hyppää alkuun, kokeile H.264 + AAC -vaihtoehtoa. Korjaus tallentaa uuden kopion.'],
   deviceHead:['Laitteen videotuet','Koodekki on kuvan pakkaustapa. Arvot kertovat arvioidun enimmäistarkkuuden 30 kuvalla sekunnissa.'+(mobile?' Ensimmäinen arvo koskee toistoa ja toinen pakkausta.':'')+' Viiva tarkoittaa, ettei tukea voitu varmistaa.'],
   folderHead:['Tallennuskansio','Valitse kansio tuleville tiedostoille. Palauta oletus käyttää taas kansiota Lataukset / Tube. Jo tallennetut tiedostot pysyvät paikoillaan.'],
   testHead:['Testaa lataus','Hakee lyhyen esimerkkileikkeen YouTubesta, avaa sen ja poistaa testitiedoston. Testi koskee kyseistä lähdettä ja nykyistä yhteyttä.'],
-  updatesHead:['Päivitykset',(mobile?'Ensimmäisen YouTube-latauksen yhteydessä Tube tarkistaa moottoripäivityksen. Päivitä moottori tekee tarkistuksen käsin. Kokeile sitä, jos aiemmin toiminut palvelu lakkaa toimimasta. ':'')+'Tarkista sovelluspäivitys vertaa versionumeroita. Avaa koonnit näyttää GitHubissa ladattavat paketit. Asennus tehdään erikseen.'],
+  updatesHead:['Päivitykset',(mobile?'Ensimmäisen YouTube-latauksen yhteydessä Tube tarkistaa moottoripäivityksen. Päivitä moottori tekee tarkistuksen käsin. Kokeile sitä, jos aiemmin toiminut palvelu lakkaa toimimasta. ':'Windows-asentimen käyttäjä voi päivittää latausmoottorin erikseen. ')+'Tarkista sovelluspäivitys vertaa versionumeroita. Avaa koonnit näyttää GitHubissa ladattavat paketit. Asennus tehdään erikseen.'],
   whole:['Rajaa koko lähteestä','Tube lataa koko videon väliaikaisesti ja leikkaa siitä aiemmin valitsemasi välin tai välit. Tämä voi kuluttaa huomattavasti enemmän mobiilidataa ja tallennustilaa. Vain valmis tulos jää talteen.']
 }
 function openGuide(key,confirmAction) {

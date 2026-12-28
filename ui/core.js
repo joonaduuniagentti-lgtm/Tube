@@ -32,7 +32,7 @@
   function parse(text) {
     const match = text.match(/https?:\/\/[^\s<>"'\\]+/i)
     if (!match) throw Error('Lisää linkki.')
-    const raw=match[0]
+    const raw=match[0].replace(/\]+$/,'')
     const url = new URL(text.trim()===raw ? raw : raw.replace(/[.,;!)。，】]+$/,''))
     const host = url.hostname.replace(/^(www|m|music)\./, '')
     if (url.username || url.password || url.port || url.href.length>4096 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]+$/.test(host) ||
@@ -61,13 +61,16 @@
       throw Error('Liitä yksittäisen YouTube-videon linkki.')
     if (!yt && (url.pathname==='/' && !url.search || url.protocol!=='https:'))
       throw Error('Liitä julkisen videosivun tai tiedoston HTTPS-linkki.')
-    const fragment=hash.get('t')?.match(/^(?:npt:)?([\d:.hms]+)(?:,([\d:.]+))?$/)
+    const fragment=hash.get('t')?.match(/^(?:npt:)?([\d:.hms]+)(?:,([\d:.]+))?$/i)
     let t = (yt || ['Twitch','Bilibili','Vimeo','Facebook'].includes(site?.[0]) ? p.get('t') || p.get('start') : null)
       || fragment?.[1] || '0'
-    const fields = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/)
-    if (fields) t = String((+fields[1]||0)*3600+(+fields[2]||0)*60+(+fields[3]||0))
+    const fields = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d{1,3})?)s?)?$/i)
+    if (fields) t = String(Math.round(((+fields[1]||0)*3600+(+fields[2]||0)*60+(+fields[3]||0))*1000)/1000)
     const until=fragment?.[2]||''
-    if (yt) return {key,...range(t,p.get('end') || until)}
+    if (yt) {
+      try { return {key,...range(t,p.get('end') || until)} }
+      catch { return {key,start:0,end:-1,invalidTime:true} }
+    }
     if (!/^[\d:.]+$/.test(t)) t='0'
     const link=url.href
     let x=2166136261, y=5381

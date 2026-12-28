@@ -14,13 +14,13 @@ android {
     defaultConfig {
         applicationId 'fi.tube.app'
         def side = project.findProperty('side') == 'true'
-        if (side) applicationIdSuffix '.v423'
-        manifestPlaceholders = [title: side ? 'Tube 4.2.3' : 'Tube']
+        if (side) applicationIdSuffix '.v430'
+        manifestPlaceholders = [title: side ? 'Tube 4.3' : 'Tube']
         minSdk 29
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         targetSdk 35
-        versionCode 423
-        versionName '4.2.3'
+        versionCode 430
+        versionName '4.3'
         ndk { abiFilters (project.findProperty('targetAbi') ?: 'arm64-v8a') }
     }
     sourceSets.main.assets.srcDirs = [layout.buildDirectory.dir('generated/client')]

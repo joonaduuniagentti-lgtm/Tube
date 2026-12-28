@@ -39,6 +39,16 @@ class Device {
         Jobs.clear()
         if (!online) {
             org.junit.Assume.assumeTrue(test.targetContext.assets.list("")!!.contains("fixture"))
+            val task = org.json.JSONObject().put("id",java.util.UUID.randomUUID().toString()).put("state","paused")
+            val id = task.getString("id")
+            val partial = java.io.File(screen.noBackupFilesDir,"work/$id")
+            partial.mkdirs()
+            Jobs.add(task)
+            checkNotNull(Jobs.resume(id))
+            Jobs.cancel(id)
+            repeat(50) { if (partial.exists()) Thread.sleep(20) }
+            check(!partial.exists())
+            Jobs.clear()
             val summaryReady = CountDownLatch(1)
             test.runOnMainSync {
                 val view = screen.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0) as WebView

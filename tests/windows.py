@@ -36,7 +36,8 @@ def release(repo, pattern, files):
     print("Package",path.name,flush=True)
     with urllib.request.urlopen(url,timeout=120) as response, path.open("wb") as target:
         shutil.copyfileobj(response,target)
-    sha = hashlib.file_digest(path.open("rb"),"sha256").hexdigest()
+    with path.open("rb") as stream:
+        sha = hashlib.file_digest(stream,"sha256").hexdigest()
     assert item["digest"]=="sha256:"+sha, "Release checksum mismatch"
     size = path.stat().st_size
     flags = "ignoreversion external download"
@@ -75,7 +76,12 @@ def check():
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp)
         work = home/".fi.tube.app/work/12345678-4321-4321-8765-123456789abc"
-        work.mkdir(parents=True)
+        for request,state in [({"version":True},"done"),({"id":"invalid"},"error")]:
+            raw=json.dumps(request).encode()
+            reply=subprocess.check_output([exe,origin],cwd=home,env=dict(os.environ,USERPROFILE=str(home)),
+                                          input=struct.pack("<I",len(raw))+raw,timeout=30)
+            assert json.loads(reply[4:])["state"]==state,reply[:200]
+        work.mkdir(parents=True,exist_ok=True)
         sample = home/"test clip.mp4"
         run(bins["ffmpeg"],"-v","error","-f","lavfi","-i","testsrc2=s=160x120:r=24","-t","2","-c:v","libx264",sample)
         (work/"selection").write_text(str(sample),encoding="utf-8")
@@ -131,4 +137,5 @@ if __name__=="__main__":
             print("Uninstall OK")
         else:
             raise RuntimeError("Host still registered")
-    print("SHA256",hashlib.file_digest(setup.open("rb"),"sha256").hexdigest())
+    with setup.open("rb") as stream:
+        print("SHA256",hashlib.file_digest(stream,"sha256").hexdigest())
