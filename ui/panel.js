@@ -28,6 +28,10 @@ function ranges() {
 }
 function duration(r) { return r.end<0 ? (media?.windowOnly?0:media?.duration||0)-r.start : r.end-r.start }
 function estimate() {
+  const height=media?.height||0
+  const limit=Number($('quality').value)
+  $('qualityNote').hidden=!height || $('limit').hidden || limit<=height
+  $('qualityNote').textContent=$('qualityNote').hidden?'':'Lähteessä enintään '+height+'p. Valinta '+limit+'p ei suurenna kuvaa.'
   $('estimate').textContent=''
   try {
     if (format()==='jpg') return
@@ -269,6 +273,7 @@ function resetMedia() {
   $('variants').replaceChildren()
   $('cover').hidden=true
   $('cover').removeAttribute('src')
+  $('qualityNote').hidden=true
   $('byline').textContent=''
   clearFilm()
   $('origin').textContent=''
@@ -532,9 +537,18 @@ function display(rows) {
       else btn.disabled = true
     } else {
       btn.textContent = 'Yritä uudelleen'
+      const {id,uri,path,detail,percent,state,...request}=job
+      if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
+          ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
+          /FFmpeg|rajaus|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
+        const retry=document.createElement('button')
+        retry.className='localRetry'
+        retry.textContent='Rajaa koko lähteestä…'
+        retry.onclick=()=>openGuide('whole',()=>send('submit',[{...request,smart:false,localCut:true}]))
+        article.append(retry)
+      }
       btn.onclick = guard(()=>{
         if (job.format==='repair') return openFix(job.policy)
-        const {id,uri,path,detail,percent,state,...request}=job
         return send('submit',[request])
       })
     }
@@ -726,3 +740,78 @@ $('verify').onclick=guard(()=>{
   $('settings').close()
   return send('submit',[{key:'YE7VzlLtp-4',format:'mp4',mute:true,start:15000,end:18500,quality:360,verify:true}])
 })
+
+const topics = {
+  source:['Videolinkki',mobile
+    ? 'Liitä julkisen videon osoite tai valitse selaimesta Jaa ja sitten Tube. Rasti tyhjentää kentän ja rajaukset. Korjaa video avaa työkalun laitteessa jo olevalle tiedostolle.'
+    : 'Liitä julkinen linkki tai valitse Nykyinen sivu, kun video on auki Bravessa. Rasti tyhjentää linkin ja rajaukset. Korjaa video käsittelee paikallista tiedostoa.'],
+  inspect:['Lähteen tiedot ja esikatselu','Video löytyi tarkoittaa, että palvelu ilmoitti videoraidan. Lataus voi silti epäonnistua. Lähteen tiedot näyttää saatavilla olevat tarkkuudet ja koodekit. Hae esikatselu hakee kuvia tai lyhyen äänettömän näytteen.'],
+  seek:['Aikajana ja kuva kerrallaan','Vedä liukusäädin haluamaasi kohtaan. Siirry sekunti kerrallaan painikkeilla −1 s ja +1 s. Hae kuuden sekunnin näyte, niin voit siirtyä siinä kuva kerrallaan. Aseta alku ja Aseta loppu kopioivat ajan valittuun väliin.'],
+  rangeMode:['Koko video tai aikaväli','Koko video tallentaa kaiken. Rajaa aika tallentaa vain valitun osan. Esimerkiksi kaksi ensimmäistä minuuttia saat jättämällä alun tyhjäksi ja kirjoittamalla loppuun 2:00.'],
+  add:['Alku, loppu ja useita välejä','Anna aika sekunteina tai muodossa 1:02,500. Tyhjä alku tarkoittaa videon alkua, tyhjä loppu videon loppua. Lisää väli tekee uuden leikkeen. Nuoli siirtää väliä ylöspäin ja Poista poistaa sen.'+(mobile?'':' Alku nyt ja Loppu nyt käyttävät avoimen välilehden videon toistokohtaa.')],
+  merge:['Yhdistä tässä järjestyksessä','Valittuna saat yhden tiedoston, jossa välit seuraavat toisiaan listan järjestyksessä. Muuten jokainen väli tallentuu erikseen.'],
+  exact:['Tarkka leikkaus','Valitse tämä, kun leikkeen pitää alkaa ja päättyä tarkasti. Tavallinen tarkka leikkaus pakkaa kuvan uudelleen. Se vie aikaa ja voi hieman heikentää laatua. Ilman valintaa nopea leikkaus voi alkaa aiemmasta avainkuvasta.'],
+  smart:['Älyleikkaus','Tube yrittää kopioida H.264-videon keskiosan ilman laadun muutosta ja pakata vain leikkauskohtien ympäristön. Jos liitos ei onnistu, Tube pakkaa koko leikkeen. Toiminto edellyttää tarkkaa leikkausta ja automaattista kuvan muotoa.'],
+  profiles:['Omat profiilit','Valitse asetukset, paina Tallenna, anna nimi ja lisää profiili. Valitse se myöhemmin luettelosta. Linkki ja aikarajat eivät tallennu profiiliin. Poista hävittää vain valitun profiilin.'],
+  format:['Muoto','MP4 sopii useimpiin gallerioihin. MKV tukee monia raita- ja tekstitysmuotoja, mutta kaikki galleriat eivät avaa sitä.\n\nMP3, M4A ja Opus tallentavat pelkän äänen. MP3 on yleinen, M4A sopii monille puhelimille ja Opus säästää tilaa. GIF tekee äänettömän animaation ja JPG tallentaa yhden kuvan.'],
+  quality:['Enimmäislaatu','Tube valitsee saatavilla olevan tarkkuuden enintään tähän rajaan asti, jos lähde ilmoittaa tarkkuuden. Jos korkein lähde on 480p, myös 1080p-valinnalla saat enintään 480p. Suurempi tarkkuus lisää yleensä tiedostokokoa.'],
+  policy:['Tallennustapa','Automaattinen suosii hyvin toistuvaa videota. Paras kuvanlaatu suosii laadukasta lähderaitaa ja välttää uudelleenpakkausta. Paras yhteensopivuus käyttää H.264-kuvaa ja AAC-ääntä. Kokeile sitä, jos galleria ei avaa videota.\n\nTarkka leikkaus ja erikseen valittu kuvan muoto voivat vaatia uuden pakkauksen.'],
+  adapt:['Optimoi tälle laitteelle','Tube vertaa videon tarkkuutta ja kuvataajuutta laitteen ilmoittamaan toistotukeen. Se voi muuntaa kuvan H.264-muotoon, jos laite ei tue alkuperäistä koodekkia. Tuki on arvio ja voi vaihdella soittimittain.'],
+  codec:['Kuvan muoto','Automaattinen noudattaa tallennustapaa. HEVC ja AV1 voivat pienentää tiedostoa, mutta muuntaminen voi kestää pitkään ja kaikki soittimet eivät tue niitä. HDR säilyttää lähteen laajan kirkkausalueen. Se vaatii HDR-lähteen sekä koko videon tai nopean leikkauksen.'],
+  hardware:['Laitteistokiihdytys','Kun valmis tiedosto vaatii kuvan muuntamista, Tube kokeilee laitteen videokoodainta. Jos se ei onnistu, Tube käyttää ohjelmistopakkausta. Tämä ei nopeuta verkkolatausta eikä kaikkia leikkausvaiheita.'],
+  mute:['Ilman ääntä','Jättää ääniraidan pois MP4-tiedostosta. Lähteestä riippuen ääni voi silti siirtyä verkon yli.'],
+  width:['GIF-leveys','Animaation enimmäisleveys pikseleinä. Korkeus mukautuu kuvasuhteeseen. Pienempi leveys tuottaa yleensä pienemmän tiedoston.'],
+  fps:['Kuvaa sekunnissa','Suurempi arvo tekee liikkeestä tasaisempaa ja kasvattaa yleensä GIF-tiedostoa. Kokeile ensin 12 kuvaa sekunnissa.'],
+  frame:['Kuvan ajankohta','Anna aika, esimerkiksi 0:12,500, tai valitse kohta aikajanalta ja paina Aseta kuva. Tube tallentaa yhden JPG-kuvan.'],
+  meta:['Metatiedot ja luvut','Liittää esimerkiksi otsikon ja saatavilla olevat luvut koko tiedostoon. Jos osoitteessa on lisäparametreja, Tube jättää tämän vaiheen väliin yksityisyyden vuoksi.'],
+  subs:['Tekstitykset','Yrittää upottaa suomen- ja englanninkieliset tekstitykset koko MP4- tai MKV-videoon. Saatavuus riippuu lähteestä. Valitse tekstitys soittimessa, joka tukee sitä.'],
+  estimate:['Lataus ja kokoarvio','Lataa lisää työn jonoon. Arvio koskee lopputiedostojen yhteiskokoa. Lataus ja käsittely voivat tarvita enemmän dataa ja väliaikaista tilaa. Tallennuskansion voit vaihtaa asetuksista.'],
+  queueHead:['Jono ja historia','Tauko keskeyttää työn. Jatka voi joutua hakemaan keskeneräisen osuuden uudelleen. Peru lopettaa työn. Yritä uudelleen käyttää alkuperäisiä asetuksia. Jos muutat valintoja, käynnistä uusi lataus ylhäältä.\n\nTyhjennä historia poistaa päättyneiden töiden tiedot. Tallennetut tiedostot säilyvät.'],
+  fixMode:['Korjaa video','Uusi indeksi säilyttää kuvan ja äänen ja rakentaa MP4-tiedoston hakutiedot uudelleen. Jos kelaus yhä hyppää alkuun, kokeile H.264 + AAC -vaihtoehtoa. Korjaus tallentaa uuden kopion.'],
+  deviceHead:['Laitteen videotuet','Koodekki on kuvan pakkaustapa. Arvot kertovat arvioidun enimmäistarkkuuden 30 kuvalla sekunnissa.'+(mobile?' Ensimmäinen arvo koskee toistoa ja toinen pakkausta.':'')+' Viiva tarkoittaa, ettei tukea voitu varmistaa.'],
+  folderHead:['Tallennuskansio','Valitse kansio tuleville tiedostoille. Palauta oletus käyttää taas kansiota Lataukset / Tube. Jo tallennetut tiedostot pysyvät paikoillaan.'],
+  testHead:['Testaa lataus','Hakee lyhyen esimerkkileikkeen YouTubesta, avaa sen ja poistaa testitiedoston. Testi koskee kyseistä lähdettä ja nykyistä yhteyttä.'],
+  updatesHead:['Päivitykset',(mobile?'Päivitä moottori päivittää videopalvelujen käsittelijän. Kokeile sitä, jos aiemmin toiminut palvelu lakkaa toimimasta. ':'')+'Tarkista sovelluspäivitys vertaa versionumeroita. Avaa koonnit näyttää GitHubissa ladattavat paketit. Asennus tehdään erikseen.'],
+  whole:['Rajaa koko lähteestä','Tube lataa koko videon väliaikaisesti ja leikkaa siitä aiemmin valitsemasi välin tai välit. Tämä voi kuluttaa huomattavasti enemmän mobiilidataa ja tallennustilaa. Vain valmis tulos jää talteen.']
+}
+function openGuide(key,confirmAction) {
+  const [title,body]=topics[key]
+  $('guideTitle').textContent=title
+  $('guideText').textContent=body
+  $('wholeConfirm').hidden=!confirmAction
+  $('wholeConfirm').onclick=confirmAction?guard(async()=>{
+    $('guide').close()
+    await confirmAction()
+  }):null
+  $('guide').showModal()
+  $('guide').scrollTop=0
+}
+$('guideClose').onclick=()=>$('guide').close()
+$('guide').onclick=e=>{
+  if (e.target!==$('guide')) return
+  const r=e.target.getBoundingClientRect()
+  if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) $('guide').close()
+}
+for (const [key,[title]] of Object.entries(topics)) {
+  if (key==='whole') continue
+  const control=$(key)
+  const button=document.createElement('button')
+  button.type='button'
+  button.className='explain'
+  button.dataset.topic=key
+  button.setAttribute('aria-label','Ohje – '+title)
+  button.setAttribute('aria-haspopup','dialog')
+  button.onclick=()=>openGuide(key)
+  const label=control.closest('label')
+  if (label) {
+    const wrap=document.createElement('div')
+    wrap.className=label.classList.contains('option')?'checkHelp':'fieldHelp'
+    label.before(wrap)
+    wrap.append(label,button)
+  } else if (key==='source') document.querySelector('label[for=source]').after(button)
+  else if (key==='seek') $('position').after(button)
+  else if (key==='rangeMode') control.append(button)
+  else if (key==='inspect') control.before(button)
+  else if (key==='queueHead' || key.endsWith('Head')) control.append(button)
+  else control.after(button)
+}

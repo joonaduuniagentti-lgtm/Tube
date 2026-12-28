@@ -10,17 +10,17 @@
 <script src="panel.js" defer></script>
 </head>
 <body>
-<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>4.2</small></h1>
+<header><h1><svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true"><rect width="32" height="32" rx="10"/><path d="M7 8h18v5h-6v11h-6V13H7z"/></svg>Tube <small>4.2.1</small></h1>
 <div><button id="tab" hidden>Nykyinen sivu</button><button id="tools" aria-label="Asetukset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3m4 0h9M4 17h9m4 0h3"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg></button></div></header>
 <dialog id="settings">
 <div class="bar"><h2>Asetukset</h2><button id="close">Sulje</button></div>
-<p>Laitteen videotuet</p>
+<p id="deviceHead">Laitteen videotuet</p>
 <small id="device">Tarkistetaan…</small>
-<p>Tallennuskansio</p><small id="destination"></small>
+<p id="folderHead">Tallennuskansio</p><small id="destination"></small>
 <div class="bar"><button id="choose">Valitse kansio</button><button id="default">Palauta oletus</button></div>
-<p>Yhteys</p><button id="verify">Testaa lataus</button>
+<p id="testHead">Yhteys</p><button id="verify">Testaa lataus</button>
 <small>3,5 s ilman ääntä · Big Buck Bunny, Blender Foundation 2008 · CC BY 3.0. Testitiedosto poistetaan.</small>
-<p>Päivitykset</p>
+<p id="updatesHead">Päivitykset</p>
 <button id="update" hidden>Päivitä moottori</button>
 <button id="releases">Tarkista sovelluspäivitys</button>
 <small id="version"></small>
@@ -36,6 +36,11 @@
 </select></label>
 <small id="fixHint"></small>
 <button id="pick">Valitse video</button>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle" aria-describedby="guideText">
+<div class="bar"><h2 id="guideTitle"></h2><button id="guideClose" autofocus>Sulje</button></div>
+<p id="guideText"></p>
+<button id="wholeConfirm" hidden>Lataa koko lähde ja rajaa</button>
 </dialog>
 <main>
 <section class="sourcecard">
@@ -73,7 +78,7 @@
 <small id="caption"></small>
 </section>
 </section>
-<div class="modes"><button id="full" aria-pressed="true">Koko video</button><button id="clip" aria-pressed="false">Rajaa aika</button></div>
+<div id="rangeMode"><div class="modes"><button id="full" aria-pressed="true">Koko video</button><button id="clip" aria-pressed="false">Rajaa aika</button></div></div>
 <section id="cuts" hidden>
 <div class="pair"><span>Alku</span><span>Loppu</span></div>
 <div id="rows"></div>
@@ -90,6 +95,7 @@
 <label>Muoto<select id="format"><option value="mp4">MP4</option><option value="mkv">MKV</option><option value="mp3">MP3 · ääni</option><option value="m4a">M4A · ääni</option><option value="opus">Opus · ääni</option><option value="gif">GIF</option><option value="jpg">JPG · kuva</option></select></label>
 <label id="limit">Enimmäislaatu<select id="quality"><option value="4320">8K · 4320p</option><option value="2160">4K · 2160p</option><option value="1440">1440p</option><option value="1080" selected>1080p</option><option value="720">720p</option><option value="480">480p</option><option value="360">360p</option></select></label>
 </div>
+<small id="qualityNote" hidden></small>
 <div id="policyLine">
 <label>Tallennustapa<select id="policy" aria-describedby="policyHint">
 <option value="auto">Automaattinen</option>
@@ -117,12 +123,12 @@
 <label class="option" id="captions"><input type="checkbox" id="subs">Upota tekstitykset · FI / EN</label>
 </details>
 </section>
-<small id="estimate"></small>
+<div class="estimateLine"><small id="estimate"></small></div>
 <div id="error" role="alert"></div>
 <button id="go"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg><span id="action">Lataa</span></button>
 <small id="folder">Lataukset / Tube</small>
 </main>
-<section id="jobs" hidden><div class="bar"><h2>Jono ja historia</h2><button id="clear">Tyhjennä historia</button></div><div id="list"></div></section>
+<section id="jobs" hidden><div class="bar"><h2 id="queueHead">Jono ja historia</h2><button id="clear">Tyhjennä historia</button></div><div id="list"></div></section>
 <template id="row"><div class="cut">
 <div class="pair"><input aria-label="Alku" placeholder="0:00" maxlength="13" autocomplete="off"><input aria-label="Loppu" placeholder="Loppuun" maxlength="13" autocomplete="off"></div>
 <div class="bar"><button class="point">Alku nyt</button><button class="point">Loppu nyt</button><small></small><button class="up" aria-label="Siirrä ylemmäs">↑</button><button class="remove">Poista</button></div>

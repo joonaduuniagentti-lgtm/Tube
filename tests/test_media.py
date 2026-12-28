@@ -78,6 +78,8 @@ class Media(unittest.TestCase):
                     return values
                 values[-1] = "http://127.0.0.1:%s/sample.mp4"%server.server_port
                 values[values.index("-f")+1]="best"
+                if params[0].get("testEncoder") and "--force-keyframes-at-cuts" in values:
+                    values[values.index("--downloader-args")+1]+=" -c:v missing_test_encoder"
                 return values
             job = dict(key="Ab_01234-56",quality=720,start=500,end=2500,exact=True)
             with patch.object(host,"arguments",args),patch.object(host,"report"):
@@ -92,6 +94,16 @@ class Media(unittest.TestCase):
                         "-frames:v","1","-an","-f","hash","-"])
                 self.assertEqual(digest(smart,18),digest(path/"sample.mp4",480))
                 self.assertTrue(smart.stat().st_size>100)
+                for method in ("testEncoder","localCut"):
+                    spec = dict(job,format="mp4",quality=1080,start=0,end=3000,**{method:True})
+                    output = host.execute(spec,tools,path/"out",[],path/method)
+                    self.assertTrue(spec.get("rendered"))
+                    self.assertTrue(host.media.layout(output))
+                    streams = subprocess.check_output(["ffprobe","-v","error","-show_entries","stream=codec_name,duration",
+                                                       "-of","csv=p=0",str(output)],text=True)
+                    self.assertIn("h264,3.0",streams)
+                    self.assertIn("aac",streams)
+                    print("Recovery",method,streams.strip())
                 preview=host.execute(dict(job,format="preview",play=True),tools,path/"out",[],path/"preview")
                 self.assertEqual(preview["rate"],24)
                 self.assertTrue(2000<len(preview["clip"])<950000)
@@ -267,3 +279,15 @@ class Media(unittest.TestCase):
         self.assertEqual(info["variants"][:2],[["720p","H.264 · 24 fps"],["Ääni","AAC"]])
         self.assertTrue(host.summary(dict(formats=[dict(v,vcodec="none")]))["audioOnly"])
         self.assertFalse(host.summary(dict(entries=[]))["available"])
+
+    def test_ffmpeg_diagnostics(self):
+        message="ERROR: ffmpeg exited with code 8"
+        error=host.download_error(["Unknown encoder 'missing'",message])
+        self.assertTrue(error.retry)
+        self.assertIn("Koodekki",str(error))
+        self.assertIn("8",str(error))
+        self.assertTrue(host.download_error([message]).retry)
+        for line in ["HTTP error 403 Forbidden","DRM protected","No space left on device","Permission denied"]:
+            error=host.download_error([line,message])
+            self.assertFalse(error.retry)
+            self.assertNotIn("code 8",str(error))

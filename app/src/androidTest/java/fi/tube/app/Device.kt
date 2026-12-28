@@ -104,6 +104,11 @@ class Device {
             screen.Bridge().submit("""[{"key":"net_page_1","link":"https://media.example.org/watch","format":"mp4","start":1000,"end":4000,"mute":true,"quality":1080,"exact":true}]""")
             await(screen,"mp4",false)
             Log.i("DeviceCheck","HTML OK")
+            for (method in listOf("testEncoder","localCut")) {
+                screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","start":0,"end":3000,"quality":1080,"exact":true,"$method":true}]""")
+                await(screen,"mp4",false)
+                Log.i("DeviceCheck","$method OK")
+            }
             val resolver = screen.contentResolver
             val values = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME,"sample.mp4")
@@ -160,6 +165,8 @@ class Device {
                             reader.setDataSource(screen,uri)
                             check(row.getString("detail").startsWith("Kelaus testattu"))
                             Log.i("DeviceCheck",row.getString("detail"))
+                            if (row.optBoolean("testEncoder") || row.optBoolean("localCut"))
+                                check(row.getString("detail").contains("Rajattu laitteella"))
                             if (row.optBoolean("smart")) check(row.getString("detail").contains("kuvaa kopioitu"))
                             for (time in listOf(300000L,1500000L,2600000L)) {
                                 checkNotNull(reader.getFrameAtTime(time,android.media.MediaMetadataRetriever.OPTION_CLOSEST)).recycle()

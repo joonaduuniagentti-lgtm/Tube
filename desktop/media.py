@@ -296,6 +296,8 @@ def normalize(ff,path,out,command,left,start,end,mute):
         raise RuntimeError("Kuvia ei löytynyt.")
     _,first,last = clock.tracks[0]
     offset = round(first*1000)
+    if left==0 and 0<offset<=100:
+        offset=0
     if offset>start or offset<left-30000 or (left>0 and offset==0):
         raise RuntimeError("Alkua ei voitu varmistaa.")
     if end>0 and last*1000+max(80,clock.step*1000)<end:

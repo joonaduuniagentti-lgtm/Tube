@@ -205,6 +205,34 @@ class Interrupted(Exception):
     pass
 
 
+class DownloadError(RuntimeError):
+    def __init__(self, message, retry=False):
+        super().__init__(message)
+        self.retry = retry
+
+
+def download_error(lines):
+    # Keep useful diagnostics even when yt-dlp appends a generic exit status.
+    log = "\n".join(lines)
+    status = re.search(r"ffmpeg exited with code (-?\d+)",log,re.I)
+    blocked = re.search(r"(?:HTTP (?:error )?|server returned )(?:4\d\d|5\d\d)|forbidden|DRM|sign in|login required|private video|no space|disk full|permission denied|read-only|too many requests|timed out|not available in your country",log,re.I)
+    if blocked:
+        return DownloadError(diagnosis(next(line for line in reversed(lines) if blocked[0].lower() in line.lower())))
+    failure = re.search(r"unknown (?:encoder|decoder)|(?:encoder|decoder) .{0,80}not found|error opening (?:input|output|encoder)|invalid data found|postprocessing:|error while opening encoder",log,re.I)
+    if status or failure:
+        if failure:
+            message = diagnosis(failure[0])
+            if message==failure[0]:
+                message = "Kuvan tai äänen käsittely epäonnistui."
+        else:
+            message = "Kuvan tai äänen käsittely keskeytyi."
+        if status:
+            message += " FFmpeg-koodi " + status[1] + "."
+        return DownloadError(message,True)
+    reason = next((line for line in reversed(lines) if "error" in line.lower()),lines[-1] if lines else "")
+    return DownloadError(diagnosis(reason))
+
+
 def diagnosis(raw):
     for tests, explanation in [
         (("invalid data found when processing input","error opening input files","moov atom not found"),
@@ -421,7 +449,7 @@ def execute(job, tools, out, control, work):
                     stop(proc)
                     return
         threading.Thread(target=watch,daemon=True).start()
-        error = ""
+        diagnostics = []
         last = 0
         output = None
         lines = []
@@ -435,8 +463,10 @@ def execute(job, tools, out, control, work):
                 if capture and line.startswith("{"):
                     output = json.loads(line)
                     continue
-                if "ERROR:" in line or (not error and line.strip()) or "Error" in line:
-                    error = line.strip()[:500]
+                if line.strip() and (not diagnostics or re.search(
+                        r"error|failed|invalid|unknown |not found|no space|server returned|forbidden|denied|timed out|sign in|drm",line,re.I)):
+                    diagnostics.append(line.strip()[:1000])
+                    diagnostics = diagnostics[-16:]
                 progress = re.search(r"\[download\]\s+([\d.]+)%",line)
                 if progress and time.monotonic()-last >= .4:
                     last = time.monotonic()
@@ -451,7 +481,7 @@ def execute(job, tools, out, control, work):
             proc.stdout.close()
         check()
         if code or (capture and not output):
-            raise RuntimeError(diagnosis(error))
+            raise download_error(diagnostics)
         return "".join(lines) if trace else output
 
     ff = [ffmpeg,"-nostdin","-loglevel","error","-y"]
@@ -568,11 +598,58 @@ def execute(job, tools, out, control, work):
 
         check()
         return data
-    smart = job.get("smart") and fmt in ("mp4","mkv") and job.get("exact") and (job["start"] or job["end"]!=-1)
+    local = bool(job.get("localCut") and fmt in ("mp4","mkv") and job.get("exact") and
+                 (job["start"] or job["end"]!=-1))
+    smart = not local and job.get("smart") and fmt in ("mp4","mkv") and job.get("exact") and (job["start"] or job["end"]!=-1)
     if smart:
         if job.get("codec","source")!="source":
             raise ValueError("Valitse alkuperäinen koodekki älyleikkaukseen.")
         job["copied"] = 0
+    def window_source(folder,a,b):
+        folder.mkdir(exist_ok=True)
+        left,right = max(0,a-4000), -1 if b<0 else min(359999999,b+4000)
+        spec = dict(job,format="mp4",start=left,end=right,exact=False,meta=False,subs=False,window=True)
+        window = arguments(spec,folder)
+        window[window.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"range.%(ext)s"
+        for old in folder.iterdir():
+            if old.is_file():
+                old.unlink()
+        command(base+window)
+        path = folder/"range.mp4"
+        if not path.is_file():
+            raise RuntimeError("Ajallista hakua ei tueta.")
+        return media.normalize(ff,path,folder/"local.mp4",command,left,a,b,job.get("mute"))
+
+    def full_source():
+        folder = work/"source"
+        folder.mkdir(exist_ok=True)
+        report("running","Haetaan koko lähde väliaikaisesti…")
+        spec = dict(job,format="mkv",start=0,end=-1,exact=False,subs=False,meta=False,smart=False)
+        opts = arguments(spec,folder)
+        opts[opts.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"source.%(ext)s"
+        # Let the native downloader fetch the tracks without a remote FFmpeg seek.
+        pos = opts.index("--remux-video")
+        opts[pos:pos+2] = ["--downloader","native","--fixup","never"]
+        command(base+opts)
+        source = next((p for p in folder.iterdir() if p.stem=="source" and p.suffix.lower() in
+                       (".mp4",".webm",".mkv",".mov",".m4v",".ts") and p.stat().st_size),None)
+        if not source:
+            raise RuntimeError("Lähdetiedostoa ei saatu. Tarkista linkki ja laatu.")
+        return source
+
+    def render(source,target,start,end):
+        report("running","Rajataan ladattua videota laitteella…")
+        cmd = ff+["-ss",str(start/1000)]+media.inputs(source)
+        if end!=-1:
+            cmd += ["-t",str((end-start)/1000)]
+        cmd += ["-map","0:V:0"] + ([] if job.get("mute") else ["-map","0:a:0?"])
+        command(cmd+media.ENCODE+["-c:a","aac","-b:a","192k","-map_chapters","-1",str(target)])
+        length,_,_,_ = media.probe(ff,target,command)
+        if not length or (end!=-1 and abs(length-(end-start)/1000)>.35):
+            raise RuntimeError("Leike jäi vajaaksi. Tarkista alku ja loppu.")
+        job["rendered"] = True
+
+    source = None
     files = []
     for i, piece in enumerate(pieces):
         check()
@@ -588,25 +665,18 @@ def execute(job, tools, out, control, work):
         ext = "mp4" if fmt in ("gif","jpg") else fmt
         if len(pieces)>1:
             args[args.index("-o")+1] = str(sub).replace("%","%%") + os.sep + "part.%(ext)s"
+        stem = "part" if len(pieces)>1 else job["key"]+f" [{a}-{b if b>=0 else ''}]"
+        cutfile = sub/(stem+"."+fmt)
+        if local:
+            if source is None:
+                source = full_source()
+            render(source,cutfile,a,b)
+            files.append(cutfile)
+            continue
         if smart:
-            stem = "part" if len(pieces)>1 else job["key"]+f" [{a}-{b if b>=0 else ''}]"
-            cutfile = sub/(stem+"."+fmt)
-            folder = sub/"window"
-            folder.mkdir(exist_ok=True)
-            left,right = max(0,a-4000), -1 if b<0 else b+4000
-            spec = dict(job,format="mp4",start=left,end=right,exact=False,meta=False,subs=False,window=True)
-            window = arguments(spec,folder)
-            window[window.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"range.%(ext)s"
             report("running","Haetaan leikkeen ympäriltä enintään 4 s lisäaikaa…")
             try:
-                for old in folder.iterdir():
-                    if old.is_file():
-                        old.unlink()
-                command(base+window)
-                path = folder/"range.mp4"
-                if not path.is_file():
-                    raise RuntimeError("Ajallista hakua ei tueta.")
-                file,offset = media.normalize(ff,path,folder/"local.mp4",command,left,a,b,job.get("mute"))
+                file,offset = window_source(sub/"window",a,b)
                 job["copied"] += media.cut(ff,file,cutfile,a-offset,-1 if b<0 else b-offset,command,report)
                 files.append(cutfile)
                 continue
@@ -619,7 +689,20 @@ def execute(job, tools, out, control, work):
             for previous in sub.iterdir():
                 if previous.is_file() and (a or b>=0 or not previous.stat().st_size):
                     previous.unlink()
-            command(base+args)
+            try:
+                command(base+args)
+            except DownloadError as err:
+                if not (err.retry and fmt in ("mp4","mkv") and job.get("exact") and (a or b>=0)):
+                    raise
+                check()
+                report("running","Suora rajaus epäonnistui. Haetaan aikaväli uudelleen…")
+                try:
+                    file,offset = window_source(sub/"window",a,b)
+                    render(file,cutfile,a-offset,-1 if b<0 else b-offset)
+                except RuntimeError as second:
+                    raise RuntimeError(f"Rajaus epäonnistui. {err} Uusintayritys: {second}") from second
+                files.append(cutfile)
+                continue
         candidates = [p for p in sub.glob("*."+ext) if p.is_file() and p.stat().st_size>0]
         if not candidates:
             raise RuntimeError("Tiedostoa ei muodostunut. Tarkista ajat ja valittu laatu.")
@@ -720,6 +803,8 @@ def main():
             notes = []
             if "copied" in job:
                 notes.append(str(job["copied"])+" kuvaa kopioitu" if job["copied"] else "Tarkka leikkaus")
+            if job.get("rendered"):
+                notes.append("Rajattu laitteella")
             if job.get("engine"):
                 notes.append(job["engine"])
             report("done",result.name,100,path=str(result),checked=checked,notes=" · ".join(notes))

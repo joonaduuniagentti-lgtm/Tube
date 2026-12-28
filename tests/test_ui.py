@@ -136,3 +136,49 @@ window.addEventListener('load',()=>{
                 "--user-data-dir="+work+"/profile","--window-size=390,850","--virtual-time-budget=2000",
                 "--dump-dom",index.as_uri()],capture_output=True,timeout=35)
             self.assertIn(b"<title>PASS</title>",result.stdout,result.stderr[-700:])
+
+    def test_guides(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder=Path(work)/"ui"
+            shutil.copytree("ui",folder)
+            index=folder/"index.html"
+            index.write_text(index.read_text().replace('<script src="core.js"', '<script src="test.js"></script><script src="core.js"'))
+            (folder/"test.js").write_text("""
+window.Tube={list:()=> '[]',submit(raw){this.last=JSON.parse(raw)[0]}}
+window.addEventListener('load',()=>{
+  const el=id=>document.getElementById(id)
+  window.receive('https://youtu.be/Ab_01234-56?t=0&end=120',false)
+  loadMedia({id:'m',key:'Ab_01234-56',height:480,duration:1706000,title:'Testi',available:true})
+  const before=JSON.stringify(spec(ranges()[0]))
+  const buttons=[...document.querySelectorAll('button.explain')]
+  document.title='guides '+buttons.length
+  if (buttons.length!==28 || el('qualityNote').hidden || !el('qualityNote').textContent.includes('480p')) return
+  for (const b of buttons) {
+    document.title=b.dataset.topic
+    const parent=b.closest('dialog')
+    if (parent) parent.showModal()
+    b.click()
+    if (!el('guide').open || el('guideText').textContent.length<48 || !el('wholeConfirm').hidden) return
+    el('guideClose').click()
+    if (parent) parent.close()
+    if (el('guide').open || JSON.stringify(spec(ranges()[0]))!==before) return
+  }
+  document.title='retry'
+  display([{...JSON.parse(before),state:'error',detail:'FFmpeg-koodi 8.',id:'example'}])
+  const retry=document.querySelector('.localRetry')
+  retry.click()
+  if (!el('guide').open || el('wholeConfirm').hidden || Tube.last) return
+  el('guideClose').click()
+  if (Tube.last) return
+  retry.click()
+  el('wholeConfirm').click()
+  if (!Tube.last?.localCut || Tube.last.id || Tube.last.end!==120000 || Tube.last.start!==0) return
+  document.title='width'
+  if (document.documentElement.scrollWidth>window.innerWidth) return
+  document.title='PASS'
+})
+""")
+            result=subprocess.run(["google-chrome","--headless","--disable-gpu",
+                "--user-data-dir="+work+"/profile","--window-size=360,840","--virtual-time-budget=1200",
+                "--dump-dom",index.as_uri()],capture_output=True,timeout=35)
+            self.assertIn(b"<title>PASS</title>",result.stdout,result.stdout[:460])

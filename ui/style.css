@@ -68,7 +68,7 @@ h1 small{font-size:11px;letter-spacing:.03em;color:var(--mint);background:#19362
 .cut.selected{border-left-color:var(--mint)}
 .cut .bar{flex-wrap:wrap}
 .profiles{margin-bottom:14px}
-.profiles select{font-size:14px;margin:0;height:40px;color:var(--muted)}
+.profiles select{flex:1;min-width:82px;font-size:14px;margin:0;height:40px;color:var(--muted)}
 #new{margin-bottom:10px}
 #gif,#still,#silent{margin-top:10px}
 #estimate:not(:empty){display:block;color:var(--mint);margin-top:12px}
@@ -143,3 +143,37 @@ input:not([type=checkbox]),select{font-size:15px;padding:0 8px}}
 #variants dt{color:#aabac6}
 #variants dd{margin:0;overflow-wrap:anywhere}
 #origin,#byline,#status{overflow-wrap:anywhere}
+
+.explain,#studio .explain,dialog .explain{width:38px;min-height:40px;padding:0;display:inline-grid;place-items:center;vertical-align:middle;flex:none;color:#8fcebd}
+.explain::before{content:'i';display:block;font:600 13px/17px system-ui;border:1.5px solid;border-radius:50%;width:17px;height:17px;text-align:center}
+.explain:focus-visible,.explain:active{color:var(--mint);background:#78f3c115}
+.checkHelp,#rangeMode,.estimateLine{display:flex;align-items:center;gap:4px}
+.checkHelp label,#rangeMode .modes{flex:1}
+#rangeMode .modes[hidden]+button{display:none}
+.checkHelp label[hidden]+button,.fieldHelp label[hidden]+button,.estimateLine small:empty+button{display:none}
+.fieldHelp{position:relative;min-width:0}
+.fieldHelp label{padding-top:7px;line-height:24px}
+.fieldHelp label::before{content:'';float:right;width:36px;height:24px}
+.fieldHelp .explain{position:absolute;top:-1px;right:-6px}
+#fix label,#codecLine{margin-top:0}
+#policyLine{margin-top:7px}
+#source:focus{scroll-margin:20px}
+.sourcecard>.bar:first-child,.linkState,.profiles{gap:3px;flex-wrap:wrap}
+#repair,#inspect,#retryInfo{margin-left:auto}
+#status{flex:1;min-width:76px}
+#origin{display:block;margin-left:0}
+#origin:empty{display:none}
+#position{margin-right:auto}
+#queueHead{display:inline-flex;align-items:center;font-size:16px;flex-wrap:wrap}
+#jobs>.bar{gap:2px;flex-wrap:wrap}
+#guide{max-height:85vh;overscroll-behavior:contain}
+#guide p{white-space:pre-line;font-size:15px;line-height:1.6;font-weight:400;color:#d4dfe8;margin:10px 0 3px}
+#guideClose{min-width:54px}
+#wholeConfirm,.localRetry{background:#1d3933;border:1px solid #78f3c14d;padding:8px 12px;margin:9px 0 2px;width:100%;min-height:44px}
+#qualityNote{display:block;color:var(--mint);margin-top:8px}
+.estimateLine{align-items:baseline}
+#estimate:not(:empty){margin-top:10px}
+#go{margin-top:10px}
+#jobs article .bar,#studio .bar{flex-wrap:wrap}
+input[type=checkbox]{flex-shrink:0}
+@media(max-width:365px){.profiles select{flex:1;width:auto}.fieldHelp label{font-size:13px}.sourcecard>.bar label{max-width:45%}header{flex-wrap:wrap}#queueHead{font-size:15px}}
