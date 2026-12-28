@@ -317,6 +317,37 @@ class Media(unittest.TestCase):
             self.assertNotIn("code 8",str(error))
 
 
+    @unittest.skipUnless(shutil.which("ffmpeg"),"FFmpeg")
+    @patch.object(host,"MOBILE",True)
+    @patch.object(host,"report")
+    def test_mobile_complete(self,report):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ,TUBE_BIN=temp):
+            root = Path(temp).resolve()
+            tools = {"ffmpeg":shutil.which("ffmpeg"),"yt-dlp":"unused","quickjs":"unused"}
+            job = dict(key="Ab_01234-56",format="mp4",quality=1080,start=0,end=-1,expectAudio=True)
+            sample = root/"sample.mp4"
+            subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x120:r=24","-f","lavfi","-i",
+                "anullsrc","-t","3","-c:v","libx264","-g","24","-c:a","aac","-movflags","+faststart",str(sample)],check=True)
+            full = sample.read_bytes()
+            subprocess.run(["ffmpeg","-v","error","-i",str(sample),"-an","-c:v","copy",str(root/"silent.mp4")],check=True)
+            silent = (root/"silent.mp4").read_bytes()
+            def resume(name,files,expect=True):
+                work = root/name
+                sub = work/"0"
+                sub.mkdir(parents=True)
+                for stem,data in files.items():
+                    (sub/(stem+".mp4")).write_bytes(data)
+                (sub/"ready").touch()
+                return host.execute(dict(job,expectAudio=expect),tools,None,[],work)
+            for name,files in [
+                ("empty",{"main":b""}),("cut",{"main":full[:len(full)//3]}),
+                ("partial",{"track.f137":silent}),("ambiguous",{"main":full,"other":silent}),
+                ("missing",{"main":silent})]:
+                with self.subTest(name=name),self.assertRaises(RuntimeError):
+                    resume(name,files)
+            self.assertEqual(resume("merged",{"main":full,"track.f137":silent*2}).name,"main.mp4")
+            self.assertTrue(resume("silent",{"main":silent},False).is_file())
+
     @unittest.skipUnless(os.name=="posix" and shutil.which("ffmpeg"),"FFmpeg")
     @patch.object(host,"MOBILE",True)
     @patch.object(host,"report")
