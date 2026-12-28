@@ -14,7 +14,8 @@ import sys
 import threading
 import time
 
-ROOT = Path(__file__).resolve().parent
+BUNDLED = bool(getattr(sys,"frozen",False))
+ROOT = Path(sys.executable if BUNDLED else __file__).resolve().parent
 if __package__:
     from . import media
 else:
@@ -804,7 +805,11 @@ def main():
             tools = {"ffmpeg":bin_dir/"libffmpeg.so","quickjs":bin_dir/"libqjs.so","yt-dlp":os.environ["TUBE_YT"]}
             out = None
         else:
-            tools = json.loads((config/"paths.json").read_text(encoding="utf-8"))
+            if BUNDLED:
+                paths = json.loads((ROOT/"tools.json").read_text(encoding="utf-8"))
+                tools = {name:str(ROOT.parent / "tools" / path) for name,path in paths.items()}
+            else:
+                tools = json.loads((config/"paths.json").read_text(encoding="utf-8"))
             out = Path.home()/"Downloads"/"Tube"
             if (config/"folder").exists():
                 out = Path((config/"folder").read_text(encoding="utf-8"))

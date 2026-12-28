@@ -11,6 +11,31 @@ on:
 permissions:
   contents: read
 jobs:
+  windows:
+    if: inputs.integration || contains(github.event.head_commit.message, '[win]')
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -q pyinstaller
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc) -or [version](Get-Item $iscc).VersionInfo.FileVersionRaw -lt [version]'6.5.0') {
+            choco upgrade innosetup -y --no-progress --version=6.6.1
+          }
+      - run: python -u tests/windows.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TubeSetup
+          path: dist/TubeSetup.exe
+          if-no-files-found: error
   check:
     if: inputs.integration || contains(github.event.head_commit.message, '[online]') || contains(github.event.head_commit.message, '[public]')
     runs-on: ubuntu-latest
