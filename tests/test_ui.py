@@ -164,7 +164,7 @@ window.addEventListener('load',()=>{
     if (el('guide').open || JSON.stringify(spec(ranges()[0]))!==before) return
   }
   document.title='retry'
-  display([{...JSON.parse(before),state:'error',detail:'FFmpeg-koodi 8.',id:'example'}])
+  display([{...JSON.parse(before),state:'error',detail:'Palvelu esti pyynnön (403).',id:'example'}])
   const retry=document.querySelector('.localRetry')
   retry.click()
   if (!el('guide').open || el('wholeConfirm').hidden || Tube.last) return

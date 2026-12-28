@@ -136,11 +136,13 @@ def arguments(job, folder):
             name = "av01" if codec=="av1" else "hevc"
             args[args.index("-S")+1] = "height,width,vcodec:"+name+",quality,fps,br"
     caps = job.get("caps") or {}
-    if fmt in ("mp4","mkv") and codec=="source" and job.get("policy","auto")=="auto" and caps:
+    if job.get("link") and fmt in ("mp4","mkv") and codec=="source" and job.get("policy","auto")=="auto" and caps:
         for name,tag in (("h264","avc"),("av1","av01"),("vp9","vp9"),("hevc","hevc")):
             if caps.get(name+"30",0)>=quality:
                 args[args.index("-S")+1] = "height,width,+codec:"+tag+":m4a,quality,fps,br"
                 break
+    if job.get("checkTracks") and "--check-formats" not in args:
+        args.append("--check-formats")
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
@@ -245,7 +247,7 @@ def diagnosis(raw):
         (("login required","logged-in","log in","login is required","cookies are needed"),"Palvelu edellyttää kirjautumista."),
         (("unsupported url",),"Tarkista videolinkki. Palvelua tai tätä linkkityyppiä ei tueta."),
         (("http error 412","precondition failed"),"Palvelu hylkäsi pyynnön (412). Kokeile myöhemmin uudelleen."),
-        (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista moottorin päivitys."),
+        (("403", "forbidden"), "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."),
         (("429", "too many requests"), "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."),
         (("sign in", "bot", "private video"), "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."),
         (("requested format","no video formats"), "Valittu laatu ei ole saatavilla. Vaihda muotoa tai enimmäislaatua."),
@@ -624,7 +626,7 @@ def execute(job, tools, out, control, work):
         folder = work/"source"
         folder.mkdir(exist_ok=True)
         report("running","Haetaan koko lähde väliaikaisesti…")
-        spec = dict(job,format="mkv",start=0,end=-1,exact=False,subs=False,meta=False,smart=False)
+        spec = dict(job,format="mkv",start=0,end=-1,exact=False,subs=False,meta=False,smart=False,checkTracks=not job.get("link"))
         opts = arguments(spec,folder)
         opts[opts.index("-o")+1] = str(folder).replace("%","%%")+os.sep+"source.%(ext)s"
         # Let the native downloader fetch the tracks without a remote FFmpeg seek.
@@ -660,7 +662,8 @@ def execute(job, tools, out, control, work):
             raise ValueError("GIF-leikkeen sallittu kesto on 0,1–30 s.")
         sub = work / str(i)
         sub.mkdir(exist_ok=True)
-        args = arguments(dict(job,start=a,end=b,exact=job.get("exact") or fmt in ("gif","jpg")),sub)
+        piece_job = dict(job,start=a,end=b,exact=job.get("exact") or fmt in ("gif","jpg"))
+        args = arguments(piece_job,sub)
         report("running",f"Osa {i+1} / {len(pieces)}" if len(pieces)>1 else ("Rajataan…" if a or b>=0 else "Haetaan…"))
         ext = "mp4" if fmt in ("gif","jpg") else fmt
         if len(pieces)>1:
@@ -690,7 +693,19 @@ def execute(job, tools, out, control, work):
                 if previous.is_file() and (a or b>=0 or not previous.stat().st_size):
                     previous.unlink()
             try:
-                command(base+args)
+                try:
+                    command(base+args)
+                except DownloadError as first:
+                    if job.get("link") or "(403)" not in str(first) or "--check-formats" in args:
+                        raise
+                    check()
+                    report("running","Tarkistetaan saatavilla olevat raidat uudelleen…")
+                    for old in sub.iterdir():
+                        if old.is_file():
+                            old.unlink()
+                    retry = arguments(dict(piece_job,checkTracks=True),sub)
+                    retry[retry.index("-o")+1] = args[args.index("-o")+1]
+                    command(base+retry)
             except DownloadError as err:
                 if not (err.retry and fmt in ("mp4","mkv") and job.get("exact") and (a or b>=0)):
                     raise

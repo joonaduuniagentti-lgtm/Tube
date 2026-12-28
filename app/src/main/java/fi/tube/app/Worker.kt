@@ -68,9 +68,20 @@ class Worker : Service() {
             YoutubeDL.init(this)
             FFmpeg.init(this)
             if (!Jobs.live(id)) return
+            val settings = getSharedPreferences("engine", MODE_PRIVATE)
+            val youtube = j.has("key") && !j.has("link") && j.optString("format") != "preview"
+            if (youtube && !BuildConfig.DEBUG && !settings.getBoolean("updated",false)) {
+                progress(id,"Tarkistetaan latausmoottorin päivitys…")
+                runCatching {
+                    YoutubeDL.updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
+                    settings.edit().putBoolean("updated",true).apply()
+                }
+                if (!Jobs.live(id)) return
+            }
             if (j.getString("format") == "update") {
                 progress(id,"Tarkistetaan päivitystä…")
                 YoutubeDL.updateYoutubeDL(this, YoutubeDL.UpdateChannel.STABLE)
+                settings.edit().putBoolean("updated",true).apply()
                 Jobs.set(id,"done","Ajan tasalla " + YoutubeDL.versionName(this).orEmpty(),100)
                 return
             }
@@ -156,7 +167,7 @@ class Worker : Service() {
             val message = if (j.optString("format")=="repair" && (e is SecurityException || e is java.io.FileNotFoundException))
                 "Tiedoston käyttöoikeus puuttuu. Valitse video uudelleen." else e.message.orEmpty()
             val detail = when {
-                message.contains("403") -> "Pääsy estetty (403). Kokeile päivitystä."
+                message.contains("403") -> "Palvelu esti pyynnön (403). Tarkista videon saatavuus selaimessa."
                 message.contains("Requested format") -> "Laatua ei saatavilla. Kokeile muuta muotoa tai nopeaa rajausta."
                 message.contains("No space") -> "Tallennustila loppui."
                 message.contains("Sign in",true) -> "Palvelu vaatii kirjautumisen."

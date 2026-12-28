@@ -15,6 +15,10 @@ from desktop import host
 
 class Local(SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path=="/expired.mp4":
+            self.server.expired += 1
+            self.send_error(403)
+            return
         if self.path=="/watch":
             body = b'<html><head><title>Fixture</title></head><body><video controls src="/sample.mp4"></video></body></html>'
             self.send_response(200)
@@ -77,6 +81,8 @@ class Media(unittest.TestCase):
                     values[-1] = "http://127.0.0.1:%s/watch"%server.server_port
                     return values
                 values[-1] = "http://127.0.0.1:%s/sample.mp4"%server.server_port
+                if params[0].get("testExpiry") and "--check-formats" not in values:
+                    values[-1] = "http://127.0.0.1:%s/expired.mp4"%server.server_port
                 values[values.index("-f")+1]="best"
                 if params[0].get("testEncoder") and "--force-keyframes-at-cuts" in values:
                     values[values.index("--downloader-args")+1]+=" -c:v missing_test_encoder"
@@ -94,6 +100,11 @@ class Media(unittest.TestCase):
                         "-frames:v","1","-an","-f","hash","-"])
                 self.assertEqual(digest(smart,18),digest(path/"sample.mp4",480))
                 self.assertTrue(smart.stat().st_size>100)
+                server.expired=0
+                recovered=host.execute(dict(job,format="mp4",testExpiry=True,start=0,end=3000),tools,path/"out",[],path/"expired")
+                self.assertGreater(server.expired,0)
+                self.assertTrue(host.media.layout(recovered))
+                print("Recovery 403 OK")
                 for method in ("testEncoder","localCut"):
                     spec = dict(job,format="mp4",quality=1080,start=0,end=3000,**{method:True})
                     output = host.execute(spec,tools,path/"out",[],path/method)

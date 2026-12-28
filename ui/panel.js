@@ -540,7 +540,7 @@ function display(rows) {
       const {id,uri,path,detail,percent,state,...request}=job
       if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
           ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
-          /FFmpeg|rajaus|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
+          /403|FFmpeg|rajaus|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
         const retry=document.createElement('button')
         retry.className='localRetry'
         retry.textContent='Rajaa koko lähteestä…'
@@ -771,7 +771,7 @@ const topics = {
   deviceHead:['Laitteen videotuet','Koodekki on kuvan pakkaustapa. Arvot kertovat arvioidun enimmäistarkkuuden 30 kuvalla sekunnissa.'+(mobile?' Ensimmäinen arvo koskee toistoa ja toinen pakkausta.':'')+' Viiva tarkoittaa, ettei tukea voitu varmistaa.'],
   folderHead:['Tallennuskansio','Valitse kansio tuleville tiedostoille. Palauta oletus käyttää taas kansiota Lataukset / Tube. Jo tallennetut tiedostot pysyvät paikoillaan.'],
   testHead:['Testaa lataus','Hakee lyhyen esimerkkileikkeen YouTubesta, avaa sen ja poistaa testitiedoston. Testi koskee kyseistä lähdettä ja nykyistä yhteyttä.'],
-  updatesHead:['Päivitykset',(mobile?'Päivitä moottori päivittää videopalvelujen käsittelijän. Kokeile sitä, jos aiemmin toiminut palvelu lakkaa toimimasta. ':'')+'Tarkista sovelluspäivitys vertaa versionumeroita. Avaa koonnit näyttää GitHubissa ladattavat paketit. Asennus tehdään erikseen.'],
+  updatesHead:['Päivitykset',(mobile?'Ensimmäisen YouTube-latauksen yhteydessä Tube tarkistaa moottoripäivityksen. Päivitä moottori tekee tarkistuksen käsin. Kokeile sitä, jos aiemmin toiminut palvelu lakkaa toimimasta. ':'')+'Tarkista sovelluspäivitys vertaa versionumeroita. Avaa koonnit näyttää GitHubissa ladattavat paketit. Asennus tehdään erikseen.'],
   whole:['Rajaa koko lähteestä','Tube lataa koko videon väliaikaisesti ja leikkaa siitä aiemmin valitsemasi välin tai välit. Tämä voi kuluttaa huomattavasti enemmän mobiilidataa ja tallennustilaa. Vain valmis tulos jää talteen.']
 }
 function openGuide(key,confirmAction) {
