@@ -35,6 +35,7 @@ async function save() {
   await chrome.storage.local.set({jobs:jobs.map(j=>{
     if (!j.lookup) return j
     const {link,...status}=j
+    if (link && status.site==='Video') status.site=new URL(link).hostname
     return status
   })})
 }

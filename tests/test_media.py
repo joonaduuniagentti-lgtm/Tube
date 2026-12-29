@@ -161,6 +161,10 @@ class Media(unittest.TestCase):
 
     def test_rate(self):
         job=dict(key="Ab_01234-56",format="mp4",quality=720,start=0,end=-1)
+        import urllib.error
+        with patch.object(host,"image",side_effect=urllib.error.HTTPError("url",429,"limit",{},None)) as image:
+            host.summary(dict(thumbnails=[dict(url="https://i.ytimg.com/"+i) for i in ("x","y")]))
+            image.assert_called_once()
         for msg in ("HTTP Error 429","HTTP/1.1 429","Server returned 429","Too Many Requests"):
             e=host.download_error(["HTTP error 403",msg,"ffmpeg exited with code 8"])
             self.assertFalse(e.retry)
@@ -257,6 +261,13 @@ class Media(unittest.TestCase):
                 self.assertTrue(host.media.layout(output))
                 self.assertEqual(server.limited,1)
                 print("Cache hits OK")
+                entry["formats"][0]["url"]=url+"limited.mp4"
+                guard.remember(entry)
+                with self.assertRaises(host.RateLimit):
+                    host.execute(job,tools,path/"out",[],path/"6")
+                self.assertEqual(server.limited,2)
+                self.assertFalse(guard.cache.exists())
+                print("HTTP 429 during clip OK")
 
     @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"),"CI")
     def test_choice(self):

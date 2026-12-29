@@ -483,7 +483,9 @@ def summary(info):
         try:
             data["cover"]=image(url)
             break
-        except (ValueError,OSError,http.client.HTTPException):
+        except (ValueError,OSError,http.client.HTTPException) as exc:
+            if getattr(exc,"code",None)==429:
+                break
             tried += 1
             if tried>=2:
                 break
@@ -519,7 +521,9 @@ def inspect_video(info, start, pictures=True):
                     data.update(image=image(url), columns=f["columns"],rows=f["rows"],
                                 offset=round(offset*1000),span=round(span*1000),fps=f.get("fps") or f["columns"]*f["rows"]/span)
                     return data
-                except Exception:
+                except Exception as exc:
+                    if getattr(exc,"code",None)==429:
+                        return data
                     break
             offset += span
     for f in reversed(info.get("thumbnails") or []):
@@ -816,7 +820,7 @@ def execute(job, tools, out, control, work):
         metadata = source_info(info)
         if metadata["blocked"]:
             raise ValueError(metadata["blocked"])
-        data = inspect_video(info,job["start"])
+        data = inspect_video(info,job["start"],not job.get("play"))
         data.update(metadata)
         if job.get("play") or job.get("link") and not data["duration"]:
             start = job["start"]

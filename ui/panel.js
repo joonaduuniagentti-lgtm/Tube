@@ -148,7 +148,8 @@ $('watch').onclick=guard(async()=>{
 let lookup='', timer, submitted=false, lastCard
 const cooldowns=new Map()
 function sourceOf(job) {
-  return job.link ? (job.site && job.site!=='Video' ? job.site : new URL(job.link).hostname) : 'YouTube'
+  if (job.site && job.site!=='Video') return job.site
+  return job.link ? new URL(job.link).hostname : 'YouTube'
 }
 function rateMessage(end) {
   if (end<=Date.now()) return 'Palvelu rajoitti pyyntöjä (429). Voit yrittää uudelleen.'
@@ -600,10 +601,10 @@ function display(rows) {
     } else {
       btn.textContent = 'Yritä uudelleen'
       if (job.detail?.includes('[429:')) showLimit(detail,btn,limitFor(job))
-      const {id,uri,path,detail,percent,state,...request}=job
+      const {id,uri,path,detail:reason,percent,state,...request}=job
       if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
           ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
-          /403|FFmpeg|rajaus|alkua ei voitu|aikajan|kesto muuttui|tyhjä tulos|mp4-indeksi|videosta tai äänestä|aikaväli|[Ää]äniraita|[Ll]eikke|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(detail)) {
+          /403|FFmpeg|rajaus|alkua ei voitu|aikajan|kesto muuttui|tyhjä tulos|mp4-indeksi|videosta tai äänestä|aikaväli|[Ää]äniraita|[Ll]eikke|[Kk]uva|[Kk]oodekki|[Vv]ideoraita|[Kk]elaus|[Aa]ikaleima|[Tt]iedostoa ei muodostunut/i.test(reason)) {
         const retry=document.createElement('button')
         retry.className='localRetry'
         retry.textContent='Rajaa koko lähteestä…'
