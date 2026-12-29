@@ -221,8 +221,11 @@ class Timeline:
             # variable interval, whereas missing audio packets indicate a gap.
             if i:
                 self.gap = max(self.gap,t-self.ends[i])
-            elif not self.step and 0 < t-self.last_pts[i] < 1:
-                self.step = t-self.last_pts[i]
+            else:
+                diff = t-self.last_pts[i]
+                if not self.step and 0 < diff < 1:
+                    self.step = diff
+                self.constant &= abs(diff-self.step)<1e-6
         self.last_pts[i] = t
         self.ends[i] = max(t+duration,self.ends.get(i,t))
 
@@ -258,12 +261,15 @@ class Timeline:
                 self.keys.append((t,self.frames))
             self.frames += 1
 
-    def verify(self,seconds,audio):
-        if not self.frames or len(self.tracks)!=audio+1 or any(v[1] is None for v in self.tracks.values()):
-            raise RuntimeError("Videosta tai äänestä puuttuu dataa.")
+    def flush(self):
         for i,packets in self.pending.items():
             while packets:
                 self._emit(i)
+
+    def verify(self,seconds,audio):
+        self.flush()
+        if not self.frames or len(self.tracks)!=audio+1 or any(v[1] is None for v in self.tracks.values()):
+            raise RuntimeError("Videosta tai äänestä puuttuu dataa.")
         _,start,end = self.tracks[0]
         for i in range(1,len(self.tracks)):
             _,a,b = self.tracks[i]
@@ -288,6 +294,7 @@ def check_clip(clock,start,end,require_audio):
 def timeline(ff,path,command,collect=False):
     clock = Timeline(collect)
     command(ff+inputs(path)+["-map","0:V:0","-map","0:a?","-c","copy","-f","framecrc","-"],feed=clock.feed)
+    clock.flush()
     return clock
 
 
@@ -336,7 +343,7 @@ def cut(ff,source,out,start,end,command,report):
         listing = out.parent/"join.txt"
         listing.write_text("".join(lines),encoding="ascii")
         command(ff+["-f","concat","-safe","1","-i",str(listing),"-ss",str(start),"-t",str(end-start)]
-                +inputs(source)+["-map","0:v","-map","1:a?","-c:v","copy"]+(["-tag:v","avc3"] if out.suffix==".mp4" else [])+["-c:a","aac","-b:a","192k",
+                +inputs(source)+["-map","0:v","-map","1:a?","-c:v","copy","-c:a","aac","-b:a","192k",
                                 "-map_chapters","-1",str(out)])
         result = audit(ff,out,command,(last-first)*step,len(audio))
         if result.frames!=last-first or abs(result.tracks[0][2]-(last-first)*step)>step*.6:

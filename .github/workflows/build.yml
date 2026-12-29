@@ -18,7 +18,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
       - run: |
+          python3 -m venv "$RUNNER_TEMP/env"
+          source "$RUNNER_TEMP/env/bin/activate"
+          pip -q install "yt-dlp[default]==2026.12.12"
           sudo apt-get update -qq
           sudo apt-get install -qq --no-install-recommends ffmpeg >/dev/null
           ffmpeg -version | head -1

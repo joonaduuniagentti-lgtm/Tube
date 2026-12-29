@@ -123,7 +123,7 @@ def arguments(job, folder):
             i = args.index("-f")+1
             q = f"[height<=?{quality}]"
             args[i] = f"bv*{q}+ba/b{q}/bv{q}" if profile!="silent" else f"bv*{q}"
-    if job.get("verify") and not job.get("link"):
+    if job.get("videoOnlyTest") and not job.get("link"):
         args[args.index("-f")+1]=f"bv[height<={quality}]"
     if profile in ("mp4","mkv","silent"):
         args += ["--format-sort-force","-S",media.order(job.get("policy","auto"))]
@@ -569,10 +569,13 @@ def execute(job, tools, out, control, work):
         ready = work/"hw.done"
         ready.unlink(missing_ok=True)
         target.unlink(missing_ok=True)
-        fps = re.search(r"([0-9.]+) fps",video)
-        if not fps:
+        try:
+            clock = media.timeline(ff,source,command)
+        except RuntimeError:
             return
-        report("running","Kokeillaan laitteistokiihdytystä…",hardware=codec,file=str(source),rate=float(fps[1]))
+        if not clock.frames or not clock.constant or clock.step<=0 or abs(clock.tracks[0][1])>.001:
+            return
+        report("running","Kokeillaan laitteistokiihdytystä…",hardware=codec,file=str(source),rate=1/clock.step)
         while not ready.exists():
             check()
             time.sleep(.15)
@@ -764,7 +767,7 @@ def execute(job, tools, out, control, work):
             if marker == "audio":
                 job["expectAudio"] = True
             if cutfile.is_file() and cutfile.stat().st_size:
-                completed(cutfile)
+                files.append(cutfile)
                 continue
         def completed(file):
             files.append(file)

@@ -38,7 +38,11 @@ def arguments(job, folder):
 run = execute
 
 def execute(job,*args):
+    if job.get("split"):
+        job["expectAudio"] = False
     result = run(job,*args)
+    if job.get("split"):
+        assert job.get("expectAudio"),"missing audio metadata"
     if job.get("testEncoder") or job.get("localCut"):
         assert job.get("rendered"),"local render"
     if job.get("smart"):

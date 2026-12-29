@@ -412,6 +412,8 @@ class Media(unittest.TestCase):
                     resume(name,files)
             self.assertEqual(resume("merged",{"main":full,"track.f137":silent*2}).name,"main.mp4")
             self.assertTrue(resume("silent",{"main":silent},False).is_file())
+            job.update(start=1000,end=4000,exact=True)
+            self.assertTrue(resume("cached",{"Ab_01234-56 [1000-4000]":full}).is_file())
 
     @unittest.skipUnless(os.name=="posix" and shutil.which("ffmpeg"),"FFmpeg")
     @patch.object(host,"MOBILE",True)

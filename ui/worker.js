@@ -16,7 +16,7 @@ function serial(fn) {
 const live = j => ['running','queue','paused','pausing'].includes(j.state)
 async function save() {
   let n = 0
-  jobs = jobs.filter(j=>live(j) || ++n<=30)
+  jobs = jobs.filter(j=>j.lookup || live(j) || ++n<=30)
   const count = jobs.filter(j=>!j.lookup && live(j)&&j.state!=='paused').length
   await chrome.action.setBadgeText({text:count ? String(count) : ''})
   await chrome.storage.local.set({jobs:jobs.map(j=>{

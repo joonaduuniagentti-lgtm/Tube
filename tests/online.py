@@ -37,7 +37,7 @@ def check(name):
             if name in ("File","YouTube"):
                 tools = {t:shutil.which(t) for t in ("yt-dlp","ffmpeg","ffprobe","deno")}
                 if name=="YouTube":
-                    job.update(quality=360,start=15000,end=18500,verify=True)
+                    job.update(quality=360,start=15000,end=18500,verify=True,videoOnlyTest=True)
                 file = host.execute(job,tools,folder/"out",[],folder/"work")
                 return "verified" if file=="verified" else f"verified {file.stat().st_size}"
             opts = host.arguments(dict(job,start=0,end=-1,mute=False,quality=4320),folder)

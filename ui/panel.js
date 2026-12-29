@@ -411,7 +411,7 @@ function add(a='',b='') {
   inputs[0].value = a
   inputs[1].value = b
   row.oninput = (evt) => {
-    if (evt) { remember(); draw() }
+    if (evt) { autoGif=false; remember(); draw() }
     const info = row.querySelector('small')
     try {
       const r = range(inputs[0].value,inputs[1].value)
@@ -596,7 +596,7 @@ $('source').oninput = () => {
   try {
     const text = $('source').value
     const v = parse(text)
-    if (activeKey !== v.key || v.start || v.end !== -1) receive(text)
+    if (activeKey !== v.key || v.start || v.end !== -1 || v.invalidTime) receive(text)
   } catch (e) {
     if (activeKey) {
       activeKey=''
