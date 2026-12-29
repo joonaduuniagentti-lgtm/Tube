@@ -264,8 +264,12 @@ class Media(unittest.TestCase):
                 print("Cache hits OK")
                 entry["formats"][0]["url"]=url+"stream-limit.mp4"
                 guard.remember(entry)
-                with self.assertRaises(host.RateLimit):
-                    host.execute(job,tools,path/"out",[],path/"6")
+                report.reset_mock()
+                with patch.object(host,"download_error",wraps=host.download_error) as errors:
+                    with self.assertRaises(host.RateLimit):
+                        host.execute(job,tools,path/"out",[],path/"6")
+                    if server.limited!=2:
+                        print("Local diagnostics",str(errors.call_args)[:650],str(report.call_args_list)[-350:])
                 self.assertEqual(server.limited,2)
                 self.assertFalse(guard.cache.exists())
                 print("HTTP 429 during clip OK")

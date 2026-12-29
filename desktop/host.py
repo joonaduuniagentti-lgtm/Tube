@@ -164,7 +164,7 @@ def arguments(job, folder):
         args.append("--check-formats")
     if fmt in ("mp4","mkv") and not job.get("mute"):
         # Observe the actual extraction even when a UI lookup hasn't completed.
-        args += ["--progress","--print","before_dl:TUBE_AUDIO=%(acodec)j|%(formats.:.acodec)j"]
+        args += ["--no-quiet","--progress","--print","before_dl:TUBE_AUDIO=%(acodec)j|%(formats.:.acodec)j"]
     stamp = ""
     if section:
         until = "inf" if end == -1 else str(end/1000)
@@ -172,7 +172,7 @@ def arguments(job, folder):
         args += ["--download-sections", f"*{start/1000}-{until}"]
         # --print makes yt-dlp quiet. Keep FFmpeg's HTTP errors visible so
         # a rate limit is not mistaken for an encoder failure and retried.
-        flags = ["-loglevel","error"]
+        flags = ["-loglevel","warning"]
         if job.get("window"):
             flags += ["-copyts","-start_at_zero","-avoid_negative_ts","disabled","-use_editlist","1","-f","mp4"]
         elif exact:
