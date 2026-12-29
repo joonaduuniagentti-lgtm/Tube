@@ -143,6 +143,12 @@ jobs:
           for asset in index.html panel.js core.js style.css host.py media.py profiles.json; do grep "assets/$asset" /tmp/list; done
           if grep -Eq 'assets/(sign.py|install.py|fixture|worker.js)' /tmp/list; then exit 1; fi
           for lib in libpython.so libqjs.so libffmpeg.so; do grep "lib/arm64-v8a/$lib" /tmp/list; done
+          unzip -qo Tube.apk 'lib/arm64-v8a/*.so' -d "$RUNNER_TEMP/audit"
+          for lib in "$RUNNER_TEMP"/audit/lib/arm64-v8a/*.so; do
+            if ! readelf -lW "$lib" | awk '/^  LOAD / {print $NF}' | python3 -c 'import sys; sizes=[int(x,0) for x in sys.stdin]; sys.exit(not sizes or min(sizes)<16384)'; then
+              echo "::warning::16 KB alignment not verified for $(basename "$lib")"
+            fi
+          done
       - name: Sign
         env:
           STORE: ${{ github.ref == 'refs/heads/main' && secrets.TUBE_SIGNING || '' }}

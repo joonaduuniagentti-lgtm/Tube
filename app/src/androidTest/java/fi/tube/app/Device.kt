@@ -105,6 +105,8 @@ class Device {
                 view.postDelayed(poll,500)
             }
             check(loaded.await(15,TimeUnit.SECONDS)) { "preview frames" }
+            Jobs.clear()
+            check(Jobs.preview.isEmpty() && Jobs.previewId.isEmpty())
             Log.i("DeviceCheck","preview frames OK")
             val profile = org.json.JSONObject(screen.Bridge().capabilities())
             check(profile.has("h26430") && profile.has("av1Enc60"))
@@ -164,7 +166,6 @@ class Device {
                     val data = org.json.JSONObject(Jobs.preview)
                     check(data.getString("clip").length in 2000..950000 && data.getDouble("rate")>0)
                     Log.i("DeviceCheck","preview "+data.getDouble("rate"))
-                    Jobs.clear()
                     return
                 }
                 if (fmt=="update") {

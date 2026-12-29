@@ -363,6 +363,7 @@ function refresh() {
   $('smartLine').hidden=!video || !exact || codec!=='source'
   const smart=!$('smartLine').hidden && $('smart').checked
   $('codecHint').textContent=codec==='hdr' ? 'Vaatii HDR-lähteen. Käytä koko videota tai nopeaa rajausta.' :
+    exact && codec!=='source' && $('hardware').checked ? 'Häviötön välitiedosto voi vaatia paljon tilaa. Ilman laitteistokiihdytystä Tube yrittää pakata suoraan valittuun muotoon.' :
     codec!=='source' ? 'Muunnetaan tarvittaessa. Koodaus voi kestää pitkään ja edellyttää laitetukea.' : ''
   $('policyHint').textContent=codec==='hdr' ? 'HDR säilyy ilman uudelleenpakkausta.' :
     codec!=='source' ? 'Valittu kuvan muoto ohittaa tallennustavan koodekkisuosituksen.' : smart ? 'Kopioi ehjät H.264-jaksot ja pakkaa reunat. Tarvittaessa pakkaa koko leikkeen.' : exact ? 'Tarkka rajaus pakkaa kuvan uudelleen H.264-muotoon kaikissa tiloissa.' : ({

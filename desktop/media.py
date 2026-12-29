@@ -209,7 +209,7 @@ class Timeline:
         self.keys = []
         self.frames = 0
         self.step = self.delay = self.gap = 0
-        self.constant = True
+        self.constant_until = float('inf')
         self.pending = {}
         self.ends = {}
         self.last_pts = {}
@@ -225,7 +225,8 @@ class Timeline:
                 diff = t-self.last_pts[i]
                 if not self.step and 0 < diff < 1:
                     self.step = diff
-                self.constant &= abs(diff-self.step)<1e-6
+                if abs(diff-self.step)>=1e-6:
+                    self.constant_until = min(self.constant_until,self.last_pts[i]+self.step)
         self.last_pts[i] = t
         self.ends[i] = max(t+duration,self.ends.get(i,t))
 
@@ -256,7 +257,8 @@ class Timeline:
             if not self.frames:
                 self.step = length*track[0]
                 self.delay = pts-dts
-            self.constant &= length>0 and abs(length*track[0]-self.step)<1e-6
+            if length<=0 or abs(length*track[0]-self.step)>=1e-6:
+                self.constant_until = min(self.constant_until,t)
             if "F=" not in line:
                 self.keys.append((t,self.frames))
             self.frames += 1
@@ -318,7 +320,7 @@ def cut(ff,source,out,start,end,command,report):
             raise RuntimeError()
         clock = timeline(ff,source,command)
         step = clock.step
-        if not step or not clock.constant or abs(clock.tracks[0][1])>.001:
+        if step<=0 or end>clock.constant_until+1e-6 or abs(clock.tracks[0][1])>.001:
             raise RuntimeError()
         first,last = math.ceil(start/step-1e-5),min(clock.frames,math.ceil(end/step-1e-5))
         keys = [n for t,n in clock.keys if first<=n<=last and abs(t-step*n)<.001]

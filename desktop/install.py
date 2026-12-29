@@ -35,8 +35,8 @@ def install():
     launcher = directory / (NAME + (".bat" if windows else ".sh"))
     host = ROOT / "host.py"
     if windows:
-        command = f'@echo off\nsetlocal DisableDelayedExpansion\n"{sys.executable}" -I "{host}"\n'
-        launcher.write_text(command.replace("%","%%"), encoding="mbcs")
+        command = f'@echo off\nsetlocal DisableDelayedExpansion\nchcp 65001 >nul\n"{sys.executable}" -I "{host}"\n'
+        launcher.write_text(command.replace("%","%%"), encoding="utf-8")
     else:
         command = "#!/bin/sh\nexec " + shlex.join([sys.executable, "-I", str(host)]) + "\n"
         launcher.write_text(command, encoding="utf-8")

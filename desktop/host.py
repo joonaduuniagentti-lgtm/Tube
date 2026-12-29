@@ -96,6 +96,19 @@ def address(job,resolve=False):
     return link
 
 
+def cut_flags(job):
+    codec = job.get("codec","source")
+    if job.get("format") in ("mp4","mkv") and codec in ("av1","hevc"):
+        if not job.get("hardware",True):
+            _,flags = next(media.encoders(codec,False,False))
+            return flags+media.ENCODE[-2:]
+        # MediaCodec receives decoded frames. Keep the staging video lossless.
+        flags = media.ENCODE.copy()
+        flags[flags.index("-crf")+1] = "0"
+        return flags
+    return media.ENCODE
+
+
 def arguments(job, folder):
     key, fmt, quality = job["key"], job["format"], job["quality"]
     start, end = job["start"], job["end"]
@@ -161,7 +174,7 @@ def arguments(job, folder):
             args.append("--force-keyframes-at-cuts")
             if profile in ("mp4","mkv","silent"):
                 mux = "matroska" if fmt=="mkv" else "mp4"
-                flags = media.ENCODE + ["-c:a","aac","-b:a","192k","-f",mux]
+                flags = cut_flags(job) + ["-c:a","aac","-b:a","192k","-f",mux]
                 args += ["--downloader-args","ffmpeg_o:"+" ".join(flags)]
     else:
         if job.get("meta") and fmt not in ("gif","jpg","preview") and not (
@@ -474,7 +487,7 @@ def join_video(ff,files,target,command,job):
     args += ["-filter_complex",";".join(filters),"-map","[v]"]
     if audio:
         args += ["-map","[a]","-c:a","aac","-b:a","192k"]
-    command(args+media.ENCODE[:-2]+["-fps_mode","vfr",str(target)])
+    command(args+cut_flags(job)[:-2]+["-fps_mode","vfr",str(target)])
     media.timeline(ff,target,command).verify(expected,audio)
 
 
@@ -573,7 +586,7 @@ def execute(job, tools, out, control, work):
             clock = media.timeline(ff,source,command)
         except RuntimeError:
             return
-        if not clock.frames or not clock.constant or clock.step<=0 or abs(clock.tracks[0][1])>.001:
+        if not clock.frames or clock.constant_until<float('inf') or clock.step<=0 or abs(clock.tracks[0][1])>.001:
             return
         report("running","Kokeillaan laitteistokiihdytystä…",hardware=codec,file=str(source),rate=1/clock.step)
         while not ready.exists():
@@ -653,7 +666,7 @@ def execute(job, tools, out, control, work):
             quality = min((int(f["height"]) for f in info.get("formats") or []
                 if f.get("height") and f.get("vcodec")!="none" and f.get("protocol")!="mhtml"),default=360)
             limit = next((h for h in (360,480,720,1080,1440,2160,4320) if h>=quality),4320)
-            spec = dict(job,format="mp4",quality=limit,mute=True,exact=True,end=end,policy="auto",codec="source",smart=False)
+            spec = dict(job,format="mp4",quality=limit,mute=True,exact=True,start=start,end=end,policy="auto",codec="source",smart=False)
             command(base+arguments(spec,work))
             clip = next(work.glob("*.mp4"),None)
             if not clip:
@@ -733,7 +746,7 @@ def execute(job, tools, out, control, work):
         if end!=-1:
             cmd += ["-t",str((end-start)/1000)]
         cmd += ["-map","0:V:0"] + ([] if job.get("mute") else ["-map","0:a:0?"])
-        command(cmd+media.ENCODE+["-c:a","aac","-b:a","192k","-map_chapters","-1",str(target)])
+        command(cmd+cut_flags(job)+["-c:a","aac","-b:a","192k","-map_chapters","-1",str(target)])
         length,_,_,_ = media.probe(ff,target,command)
         if not length or (end!=-1 and abs(length-(end-start)/1000)>.35):
             raise RuntimeError("Leike jäi vajaaksi. Tarkista alku ja loppu.")

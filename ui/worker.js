@@ -1,4 +1,17 @@
 'use strict'
+if (typeof OffscreenCanvas!=='undefined' && chrome.action.setIcon) {
+  const ctx=new OffscreenCanvas(48,48).getContext('2d')
+  if (ctx?.roundRect) {
+    ctx.fillStyle='#78f2c7'
+    ctx.beginPath()
+    ctx.roundRect(0,0,48,48,13)
+    ctx.fill()
+    ctx.fillStyle='#10231e'
+    ctx.fillRect(10,11,28,7)
+    ctx.fillRect(20,18,8,20)
+    chrome.action.setIcon({imageData:ctx.getImageData(0,0,48,48)}).catch(()=>{})
+  }
+}
 let port, running
 let jobs = []
 let pending = chrome.storage.local.get('jobs').then(({jobs: saved}) => {

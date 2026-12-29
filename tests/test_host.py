@@ -22,6 +22,13 @@ class Host(unittest.TestCase):
             with self.assertRaises(ValueError):
                 arguments(dict(self.data, **change), Path("."))
 
+    def test_clip_codec(self):
+        for codec,encoder in [("av1","libaom-av1"),("hevc","libx265")]:
+            for hardware in (False,True):
+                args=arguments(dict(self.data,codec=codec,hardware=hardware),Path("."))
+                flags=args[args.index("--downloader-args")+1]
+                self.assertIn("-crf 0 " if hardware else encoder,flags)
+
     def test_profiles(self):
         for fmt in ("mp4", "mkv", "mp3", "m4a", "opus"):
             options = arguments(dict(self.data, start=0, end=-1, format=fmt, subs=True),Path("."))

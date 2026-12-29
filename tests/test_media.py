@@ -125,6 +125,10 @@ class Media(unittest.TestCase):
                     print("Recovery",method,streams.strip())
                 preview=host.execute(dict(job,format="preview",play=True),tools,path/"out",[],path/"preview")
                 self.assertEqual(preview["rate"],24)
+                with patch.object(host,"details",side_effect=lambda info:dict(info,duration=45)):
+                    last = host.execute(dict(job,format="preview",play=True,start=44999,end=-1),tools,path/"out",[],path/"last")
+                self.assertGreater(len(last["times"]),120)
+                self.assertAlmostEqual(last["origin"],39000,delta=100)
                 self.assertTrue(2000<len(preview["clip"])<950000)
                 with patch.object(host,"public_host"):
                     page = dict(job,link="https://media.example.org/watch",key="net_page_1")
@@ -283,6 +287,11 @@ class Media(unittest.TestCase):
         for line in ["#tb 0: 1/1000","0,1000,1000,0,1","0,1100,2500,100,1","0,1200,1100,100,1"]:
             clock.feed(line)
         clock.verify(1.6,0)
+        clock=host.media.Timeline()
+        for line in ["#tb 0: 1/1000","0,0,0,40,1","0,40,120,40,1","0,80,40,40,1"]:
+            clock.feed(line)
+        clock.flush()
+        self.assertAlmostEqual(clock.constant_until,.08)
         import http.client
         with patch.object(host,"image",side_effect=http.client.IncompleteRead(b"")):
             data=host.summary(dict(title="ok",thumbnail="https://i.ytimg.com/test.jpg"))
