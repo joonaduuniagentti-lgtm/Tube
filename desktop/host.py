@@ -170,14 +170,17 @@ def arguments(job, folder):
         until = "inf" if end == -1 else str(end/1000)
         stamp = f" [{start}-{end if end != -1 else ''}]"
         args += ["--download-sections", f"*{start/1000}-{until}"]
+        # --print makes yt-dlp quiet. Keep FFmpeg's HTTP errors visible so
+        # a rate limit is not mistaken for an encoder failure and retried.
+        flags = ["-loglevel","error"]
         if job.get("window"):
-            args += ["--downloader-args","ffmpeg_o:-copyts -start_at_zero -avoid_negative_ts disabled -use_editlist 1 -f mp4"]
+            flags += ["-copyts","-start_at_zero","-avoid_negative_ts","disabled","-use_editlist","1","-f","mp4"]
         elif exact:
             args.append("--force-keyframes-at-cuts")
             if profile in ("mp4","mkv","silent"):
                 mux = "matroska" if fmt=="mkv" else "mp4"
-                flags = cut_flags(job) + ["-c:a","aac","-b:a","192k","-f",mux]
-                args += ["--downloader-args","ffmpeg_o:"+" ".join(flags)]
+                flags += cut_flags(job) + ["-c:a","aac","-b:a","192k","-f",mux]
+        args += ["--downloader-args","ffmpeg_o:"+" ".join(flags)]
     else:
         if job.get("meta") and fmt not in ("gif","jpg","preview") and not (
                 job.get("link") and (urllib.parse.urlsplit(link).query or urllib.parse.urlsplit(link).fragment)):

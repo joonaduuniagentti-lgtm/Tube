@@ -16,7 +16,8 @@ from desktop import host
 
 class Local(SimpleHTTPRequestHandler):
     def do_GET(self):
-        if self.path=="/limited.mp4":
+        if self.path in ("/limited.mp4","/stream-limit.mp4"):
+            print("Local limit",self.path,self.headers.get("Range"),flush=True)
             self.server.limited = getattr(self.server,"limited",0)+1
             self.send_error(429)
             return
@@ -261,7 +262,7 @@ class Media(unittest.TestCase):
                 self.assertTrue(host.media.layout(output))
                 self.assertEqual(server.limited,1)
                 print("Cache hits OK")
-                entry["formats"][0]["url"]=url+"limited.mp4"
+                entry["formats"][0]["url"]=url+"stream-limit.mp4"
                 guard.remember(entry)
                 with self.assertRaises(host.RateLimit):
                     host.execute(job,tools,path/"out",[],path/"6")
