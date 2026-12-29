@@ -1,4 +1,5 @@
 import functools
+import json
 from http.server import SimpleHTTPRequestHandler,ThreadingHTTPServer
 import os
 from pathlib import Path
@@ -15,6 +16,10 @@ from desktop import host
 
 class Local(SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path=="/limited.mp4":
+            self.server.limited = getattr(self.server,"limited",0)+1
+            self.send_error(429)
+            return
         if self.path=="/expired.mp4":
             self.server.expired += 1
             self.send_error(403)
@@ -153,6 +158,105 @@ class Media(unittest.TestCase):
                         length = subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration",
                                                          "-of","csv=p=0",str(target)])
                         self.assertAlmostEqual(float(length),3 if fmt=="mp4" else 2,delta=.18)
+
+    def test_rate(self):
+        job=dict(key="Ab_01234-56",format="mp4",quality=720,start=0,end=-1)
+        for msg in ("HTTP Error 429","HTTP/1.1 429","Server returned 429","Too Many Requests"):
+            e=host.download_error(["HTTP error 403",msg,"ffmpeg exited with code 8"])
+            self.assertFalse(e.retry)
+            self.assertIn("rajoittaa",str(e))
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            guard=host.Requests(root,job)
+            other=host.Requests(root,dict(job,link="https://vimeo.com/123"))
+            self.assertNotEqual(other.path,guard.path)
+            self.assertEqual(host.Requests(root,dict(job,link="https://youtu.be/123")).path,guard.path)
+            check=lambda:None
+            with patch.object(host.time,"time",return_value=1000000000):
+                with self.assertRaisesRegex(host.RateLimit,"1000001201"):
+                    with guard.hold(check) as (start,limited):
+                        start()
+                        limited("HTTP 429 Retry-After: 1200")
+                with self.assertRaises(host.RateLimit):
+                    with host.Requests(root,job).hold(check):
+                        self.fail("service should be cooling down")
+                with other.hold(check) as (start,_):
+                    start()
+            with patch.object(host.time,"time",return_value=1000001202):
+                with self.assertRaisesRegex(host.RateLimit,"1000003003"):
+                    with guard.hold(check) as (start,limited):
+                        start()
+                        limited("HTTP 429")
+            with guard.hold(check):
+                pass
+            entry=dict(id=job["key"],availability="public",extractor_key="Youtube",formats=[dict(url="url")])
+            for change in (dict(availability="private"),dict(cookies="secret"),dict(is_live=True)):
+                guard.remember(dict(entry,**change))
+                self.assertIsNone(guard.recent())
+            guard.remember(entry)
+            self.assertEqual(guard.recent(),entry)
+            self.assertIsNone(host.Requests(root,dict(job,key="Xb_01234-56")).recent())
+            os.utime(guard.cache,(1,1))
+            self.assertIsNone(guard.recent())
+            self.assertFalse(guard.cache.exists())
+
+    @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"),"CI")
+    @patch.object(host,"report")
+    def test_pressure(self,report):
+        from concurrent.futures import ThreadPoolExecutor
+        tools = {name: shutil.which(name) for name in ("ffmpeg","ffprobe","yt-dlp","deno")}
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d).resolve()
+            server=ThreadingHTTPServer(("127.0.0.1",0),functools.partial(Local,directory=d))
+            server.sent=server.limited=0
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+            url="http://127.0.0.1:%s/"%server.server_port
+            job=dict(key="Ab_01234-56",quality=720,start=500,end=2500,format="mp4",exact=True)
+            original=host.arguments
+            def opts(spec,folder):
+                args=original(spec,folder)
+                args[-1]=url+"limited.mp4"
+                return args
+            # Reproduce 4.3: three independent jobs, no shared pause.
+            for _ in range(3):
+                result=subprocess.run([tools["yt-dlp"],"--ignore-config","--no-playlist","--no-simulate",
+                    "--retries","4","--fragment-retries","5","-N","3","--download-sections","*0.5-2.5",
+                    "--force-keyframes-at-cuts",url+"limited.mp4"],capture_output=True,timeout=25,cwd=d)
+                self.assertIn(b"429",result.stderr)
+            before=server.limited
+            self.assertGreaterEqual(before,3)
+            server.limited=0
+            with patch.object(host,"arguments",opts):
+                def attempt(i):
+                    spec = dict(job,smart=i==0) if i!=1 else dict(job,format="preview",lookup="probe")
+                    with self.assertRaises(host.RateLimit) as caught:
+                        host.execute(spec,tools,path/"out",[],path/str(i))
+                    return str(caught.exception)
+                with ThreadPoolExecutor(2) as pool:
+                    first,second=pool.map(attempt,[0,1])
+                self.assertEqual(first,second)
+                self.assertEqual(attempt(2),first)
+                print("HTTP 429 requests before/after",before,server.limited)
+                self.assertEqual(server.limited,1)
+                # Reuse a public extraction and reselect at the actual requested quality.
+                guard=host.Requests(path,job)
+                guard.path.unlink()
+                subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=160x120:r=24","-t","4",
+                    "-c:v","libx264","-movflags","+faststart",str(path/"sample.mp4")],check=True)
+                entry=dict(id=job["key"],title="Sample",availability="public",extractor_key="Youtube",
+                    extractor="youtube",duration=4,webpage_url=url+"limited.mp4",
+                    formats=[dict(format_id="v",ext="mp4",width=160,height=120,vcodec="avc1",
+                                  acodec="none",url=url+"sample.mp4")])
+                guard.remember(entry)
+                for i in [3,4]:
+                    card=host.execute(dict(job,format="preview",lookup=str(i)),tools,path/"out",[],path/str(i))
+                    self.assertTrue(card["available"])
+                output=host.execute(job,tools,path/"out",[],path/"5")
+                self.assertTrue(host.media.layout(output))
+                self.assertEqual(server.limited,1)
+                print("Cache hits OK")
 
     @unittest.skipUnless(os.environ.get("GITHUB_ACTIONS"),"CI")
     def test_choice(self):

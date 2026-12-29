@@ -110,6 +110,8 @@ window.Tube={
     el('reset').click()
     if (!el('tracks').hidden || el('variants').children.length) return
     if (!el('info').hidden || count!==2) return
+    window.receive(j.link)
+    if (el('summary').hidden || el('title').textContent!=='Testi' || count!==2) return
     window.receive('https://media.example.org/watch?token=sample',false)
     if (!el('meta').disabled || spec({}).meta) return
     const key=spec({}).key
@@ -173,6 +175,11 @@ window.addEventListener('load',()=>{
   retry.click()
   el('wholeConfirm').click()
   if (!Tube.last?.localCut || Tube.last.id || Tube.last.end!==120000 || Tube.last.start!==0) return
+  document.title='cooldown'
+  display([{...JSON.parse(before),state:'error',detail:'Palvelu rajoittaa pyyntöjä. [429:'+(Math.floor(Date.now()/1000)+900)+']',id:'limit'}])
+  if (!document.querySelector('#list button').disabled || !el('list').textContent.includes('klo') || el('list').textContent.includes('[429:')) return
+  window.receive('https://youtu.be/Ab_01234-56')
+  if (!el('retryInfo').disabled || !el('status').textContent.includes('429')) return
   document.title='width'
   if (document.documentElement.scrollWidth>window.innerWidth) return
   document.title='PASS'

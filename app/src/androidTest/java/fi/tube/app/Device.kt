@@ -142,6 +142,17 @@ class Device {
                     check(checkNotNull(resolver.openInputStream(source)).use { it.readBytes() }.contentEquals(bytes))
                 }
             } finally { resolver.delete(source,null,null) }
+            var detail = ""
+            for (limited in listOf(true,false)) {
+                screen.Bridge().submit("""[{"key":"Ab_01234-56","format":"mp4","start":1000,"end":4000,"quality":360,"exact":true,"limited":$limited}]""")
+                val until = System.currentTimeMillis()+30000
+                while (System.currentTimeMillis()<until && JSONArray(Jobs.list()).optJSONObject(0)?.optString("state")!="error") Thread.sleep(250)
+                val message = JSONArray(Jobs.list()).getJSONObject(0).getString("detail")
+                check(message.contains("[429:") && (limited || detail==message)) { message }
+                detail = message
+                Jobs.clear()
+            }
+            Log.i("DeviceCheck","HTTP 429 pause OK")
             return
         }
         screen.Bridge().submit("""[{"format":"update"}]""")

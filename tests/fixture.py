@@ -14,6 +14,8 @@ def arguments(job, folder):
     elif job["key"] in ("Ab_01234-56","net_test_1"):
         cmd[-1] = "http://127.0.0.1:8123/sample.mp4"
         cmd[cmd.index("-f")+1] = "best"
+    if job.get("limited"):
+        cmd[-1] = "http://127.0.0.1:8123/limited.mp4"
     if job.get("testSync"):
         cmd[-1] = "http://127.0.0.1:8123/sync.mp4"
         if job.get("split"):

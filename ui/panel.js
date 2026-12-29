@@ -142,14 +142,47 @@ $('watch').onclick=guard(async()=>{
     else film.pause()
     return
   }
-  stopLookup()
+  if (!submitted) stopLookup()
   await send('submit',[{...spec({start:Number($('seek').value),end:-1}),format:'preview',play:true}])
 })
-let lookup='', timer, submitted=false
+let lookup='', timer, submitted=false, lastCard
+const cooldowns=new Map()
+function sourceOf(job) {
+  return job.link ? (job.site && job.site!=='Video' ? job.site : new URL(job.link).hostname) : 'YouTube'
+}
+function rateMessage(end) {
+  if (end<=Date.now()) return 'Palvelu rajoitti pyyntöjä (429). Voit yrittää uudelleen.'
+  const clock=new Date(end).toLocaleTimeString('fi-FI',{hour:'2-digit',minute:'2-digit',second:'2-digit'})
+  return 'Palvelu rajoittaa pyyntöjä (429). Tube odottaa klo '+clock+' asti. Yritä sen jälkeen uudelleen.'
+}
+function rememberLimits(rows) {
+  for (const job of rows) {
+    const m=job.detail?.match(/\[429:(\d{10})\]/)
+    if (!m || job.state!=='error') continue
+    const site=sourceOf(job)
+    cooldowns.set(site,Math.max(cooldowns.get(site)||0,Number(m[1])*1000))
+  }
+}
+function limitFor(job) {
+  return cooldowns.get(sourceOf(job))||0
+}
+function showLimit(el,btn,end) {
+  el.textContent=rateMessage(end)
+  btn.disabled=end>Date.now()
+  if (!btn.disabled) return
+  const label=el.textContent
+  setTimeout(()=>{
+    if (el.isConnected && el.textContent===label) {
+      el.textContent=rateMessage(end)
+      btn.disabled=false
+    }
+  },Math.max(1,end-Date.now()+50))
+}
 function linkState(kind,text) {
   $('info').hidden=false
   $('status').className=kind
   $('status').textContent=text
+  $('retryInfo').disabled=false
   $('retryInfo').hidden=kind!=='error'
   $('inspect').hidden=kind==='pending' || kind==='error'
 }
@@ -163,7 +196,17 @@ function scheduleLookup(delay=550) {
   stopLookup()
   const key=activeKey
   if (!key) return
+  const end=limitFor(parse($('source').value))
+  if (end>Date.now()) {
+    linkState('error',rateMessage(end))
+    showLimit($('status'),$('retryInfo'),end)
+    return
+  }
   const token=lookup=Date.now().toString(36)+Math.random().toString(36).slice(2)
+  if (delay && lastCard?.key===key && lastCard.expires>Date.now()) {
+    loadMedia({...lastCard,lookup:token})
+    return
+  }
   linkState('pending','Tarkistetaan linkkiä…')
   timer=setTimeout(async()=>{
     if (key!==activeKey || lookup!==token) return
@@ -231,6 +274,7 @@ function loadMedia(data) {
     submitted=false
     stopLookup()
     if (data.failure) return linkState('error',data.failure)
+    if (!data.expires && data.available) lastCard={...data,expires:Date.now()+180000}
     showSummary(data)
     media=data
     $('duration').textContent=data.windowOnly?'Kesto tuntematon':time(data.duration)
@@ -468,6 +512,10 @@ window.receive = function(text,automatic=true) {
   } catch(e) { refresh(); warning(e.message) }
 }
 async function send(action, value) {
+  if (action==='clear') lastCard=null
+  if (action==='submit') for (const job of value) {
+    if (job.key && limitFor(job)>Date.now()) throw Error(rateMessage(limitFor(job)))
+  }
   if (!mobile) {
     const result = await chrome.runtime.sendMessage({action,value})
     if (result?.error) throw Error(result.error)
@@ -493,12 +541,14 @@ function display(rows) {
   const serialized = JSON.stringify(rows)
   if (lastList === serialized) return
   lastList = serialized
+  rememberLimits(rows)
   const pending=rows.find(j=>j.lookup && j.lookup===lookup)
   if (pending?.state==='queue') linkState('pending','Tarkistus jonossa…')
   if (pending?.state==='running') linkState('pending','Tarkistetaan linkkiä…')
   if (pending?.state==='error') {
     stopLookup()
     linkState('error',pending.detail)
+    if (pending.detail.includes('[429:')) showLimit($('status'),$('retryInfo'),limitFor(pending))
   }
   rows=rows.filter(j=>!j.lookup && (j.format!=='preview'||j.state!=='done'))
   $('jobs').hidden = !rows.length
@@ -549,6 +599,7 @@ function display(rows) {
       else btn.disabled = true
     } else {
       btn.textContent = 'Yritä uudelleen'
+      if (job.detail?.includes('[429:')) showLimit(detail,btn,limitFor(job))
       const {id,uri,path,detail,percent,state,...request}=job
       if (state==='error' && !job.localCut && job.exact && (job.start || job.end>=0) &&
           ['mp4','mkv'].includes(job.format) && !job.verify && job.codec!=='hdr' &&
@@ -584,7 +635,7 @@ $('go').onclick = guard(async()=>{
   settings(true)
   $('go').disabled = true
   try {
-    if (lookup) {
+    if (lookup && !submitted) {
       stopLookup()
       linkState('','Linkki tunnistettu')
     }

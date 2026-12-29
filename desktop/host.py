@@ -1,5 +1,7 @@
 import base64
 import http.client
+import hashlib
+from contextlib import contextmanager
 import uuid
 import urllib.request
 import urllib.parse
@@ -227,6 +229,127 @@ class Interrupted(Exception):
     pass
 
 
+LIMIT = re.compile(r"(?i)\b(?:(?:HTTP(?:/\d(?:\.\d)?| error)?|server returned|status(?: code)?|response code)\s*[:=]?\s*429\b|too many requests\b)")
+PACE = ["--sleep-requests","0.8"]
+
+
+class RateLimit(Exception):
+    # Separate from DownloadError and RuntimeError: never try another transfer.
+    def __init__(self, until):
+        super().__init__(f"Palvelu rajoittaa pyyntöjä. [429:{until}]")
+
+
+def service(job):
+    if not job.get("link"):
+        return "youtube.com"
+    host = web_host(job["link"])
+    for group in (("youtube.com","youtu.be","youtube-nocookie.com","googlevideo.com"),
+                  ("bilibili.com","bilibili.tv","b23.tv","bili2233.cn"),
+                  ("x.com","twitter.com"),("vimeo.com",),("tiktok.com",),
+                  ("facebook.com","fb.watch"),("instagram.com","instagr.am"),
+                  ("reddit.com","redd.it"),("dailymotion.com","dai.ly"),("twitch.tv",)):
+        if any(host==d or host.endswith("."+d) for d in group):
+            return group[0]
+    return host.removeprefix("www.")
+
+
+class Requests:
+    def __init__(self,root,job):
+        site = service(job)
+        self.path = root/(".rate-"+hashlib.sha256(site.encode()).hexdigest()[:24])
+        self.youtube = site=="youtube.com"
+        self.key = None if job.get("link") or job.get("verify") else job["key"]
+        self.cache = root/".recent"
+
+    @contextmanager
+    def hold(self,check):
+        # The Android preview worker and the download queue run separate hosts.
+        # An OS lock is released even if either process is killed.
+        with self.path.open("a+b") as state:
+            waiting = False
+            while True:
+                check()
+                try:
+                    if WINDOWS:
+                        import msvcrt
+                        state.seek(0)
+                        msvcrt.locking(state.fileno(),msvcrt.LK_NBLCK,1)
+                    else:
+                        import fcntl
+                        fcntl.flock(state,fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except (BlockingIOError,PermissionError):
+                    if not waiting:
+                        report("running","Odotetaan saman palvelun edellistä hakua…")
+                        waiting = True
+                    time.sleep(.15)
+            state.seek(0)
+            try:
+                last,until,count = json.loads(state.read())
+            except ValueError:
+                last,until,count = 0,0,0
+            now = time.time()
+            if now<until:
+                raise RateLimit(until)
+            def save(start,deadline,strikes):
+                state.seek(0)
+                state.truncate()
+                state.write(json.dumps([start,deadline,strikes]).encode())
+                state.flush()
+            def limited(line):
+                now = time.time()
+                strikes = min(3,count+1) if until and now-until<3600 else 1
+                seconds = 900 * 2**(strikes-1)
+                hint = re.search(r"(?i)\bretry-after\s*[:=]\s*(\d{1,7})\b",line)
+                if hint:
+                    seconds = max(seconds,int(hint[1]))
+                end = int(now+seconds)+1
+                save(now,end,strikes)
+                if self.youtube:
+                    self.cache.unlink(missing_ok=True)
+                raise RateLimit(end)
+            def start():
+                if self.youtube and 0<=now-last<1.5:
+                    while time.time()<last+1.5 and time.time()>=last:
+                        check()
+                        time.sleep(.1)
+                check()
+                save(time.time(),until,count)
+            yield start,limited
+
+    def recent(self):
+        if not self.youtube:
+            return
+        try:
+            if 0<=time.time()-self.cache.stat().st_mtime<180:
+                info = json.loads(self.cache.read_bytes())
+                if self.key and info.get("id")==self.key:
+                    return info
+                return
+            self.cache.unlink(missing_ok=True)
+        except (OSError,ValueError,AttributeError):
+            return
+
+    def remember(self,info):
+        # Only one public, non-live YouTube extraction, in app-private storage.
+        if not (self.key and info.get("id")==self.key and info.get("extractor_key")=="Youtube"
+                and info.get("availability")=="public" and info.get("formats")
+                and not info.get("is_live") and not info.get("has_drm")):
+            return
+        data = json.dumps(info,ensure_ascii=False).encode()
+        if len(data)>6000000 or re.search(rb'"(?:cookies?|authorization)"\s*:',data,re.I):
+            return
+        try:
+            private_write(self.cache,data)
+        except OSError:
+            pass
+
+
+def private_write(path,data):
+    with open(path,"wb",opener=lambda name,flags:os.open(name,flags,0o600)) as stream:
+        stream.write(data)
+
+
 class DownloadError(RuntimeError):
     def __init__(self, message, retry=False):
         super().__init__(message)
@@ -236,6 +359,8 @@ class DownloadError(RuntimeError):
 def download_error(lines):
     # Keep useful diagnostics even when yt-dlp appends a generic exit status.
     log = "\n".join(lines)
+    if LIMIT.search(log):
+        return DownloadError(diagnosis("HTTP 429"))
     status = re.search(r"ffmpeg exited with code (-?\d+)",log,re.I)
     blocked = re.search(r"(?:HTTP (?:error )?|server returned )(?:4\d\d|5\d\d)|forbidden|DRM|sign in|login required|private video|no space|disk full|permission denied|read-only|too many requests|timed out|not available in your country",log,re.I)
     if blocked:
@@ -256,6 +381,8 @@ def download_error(lines):
 
 
 def diagnosis(raw):
+    if LIMIT.search(raw):
+        return "Palvelu rajoittaa pyyntöjä. Odota ennen uutta yritystä."
     if re.search(r"(?i)\b(?:bot|log in|sign in)\b",raw):
         return "Palvelu vaatii vahvistusta tai kirjautumisen. Tarkista käyttöoikeus selaimessa."
     status = re.search(r"(?i)\b(?:HTTP(?: error)?|server returned|status(?: code)?)\s*[:=]?\s*(403|429)\b",raw)
@@ -428,7 +555,7 @@ class ThumbnailRedirect(urllib.request.HTTPRedirectHandler):
 
 def image(url):
     public_host(web_host(url))
-    with urllib.request.build_opener(ThumbnailRedirect).open(urllib.request.Request(url,headers={"User-Agent":"Tube/4.3"}),timeout=5) as result:
+    with urllib.request.build_opener(ThumbnailRedirect).open(urllib.request.Request(url,headers={"User-Agent":"Tube/4.3.1"}),timeout=5) as result:
         content = result.read(420001)
         if len(content)>420000 or not (content.startswith((b"\xff\xd8",b"\x89PNG\r\n\x1a\n")) or
                 content.startswith(b"RIFF") and content[8:12]==b"WEBP"):
@@ -516,6 +643,39 @@ def execute(job, tools, out, control, work):
         if control:
             raise Interrupted(control[0])
     def command(cmd, capture=False, trace=False, feed=None):
+        if cmd[:len(base)]!=base:
+            return run(cmd,capture,trace,feed)
+        with requests.hold(check) as (start,limited):
+            previous = requests.recent()
+            if capture and previous:
+                return previous
+            start()
+            fresh = "--check-formats" in cmd
+            cached = previous and not fresh and "--load-info-json" not in cmd
+            snapshot = work/".source.json"
+            if cached:
+                # Select again for the actual quality/codec and avoid yt-dlp's
+                # implicit webpage retry when processing an expired snapshot.
+                for field in ("webpage_url","original_url","requested_downloads","requested_formats","url"):
+                    previous.pop(field,None)
+                private_write(snapshot,json.dumps(previous).encode())
+                cmd = cmd[:-1]+["--load-info-json",str(snapshot)]
+            if requests.youtube:
+                cmd = base+PACE+cmd[len(base):]
+            try:
+                result = run(cmd,capture,trace,feed,limited)
+                if capture:
+                    requests.remember(result)
+                return result
+            except DownloadError:
+                if cached:
+                    requests.cache.unlink(missing_ok=True)
+                raise
+            finally:
+                if cached:
+                    snapshot.unlink(missing_ok=True)
+
+    def run(cmd, capture=False, trace=False, feed=None, limited=None):
         check()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
@@ -551,6 +711,8 @@ def execute(job, tools, out, control, work):
                 if capture and line.startswith("{"):
                     output = json.loads(line)
                     continue
+                if limited and not line.startswith(("{","[download] Destination:","[info]")) and LIMIT.search(line):
+                    limited(line)
                 if line.strip() and (not diagnostics or re.search(
                         r"error|failed|invalid|unknown |not found|no space|server returned|forbidden|denied|timed out|sign in|drm|too many requests|HTTP [45]|video is private|unavailable|quota exceeded|login required|log in|not available|corrupt|unauthorized",line,re.I)):
                     diagnostics.append(line.strip()[:1000])
@@ -639,12 +801,13 @@ def execute(job, tools, out, control, work):
     if not 1 <= len(pieces) <= 16 or len(pieces)>1 and fmt not in ("mp4","mkv","mp3","m4a","opus"):
         raise ValueError("Tarkista rajaukset.")
     address(job,True)
+    requests = Requests(work.parent,job)
     arguments(job,work)
     if fmt == "preview":
         lookup = job.get("lookup")
         report("running","Tarkistetaan linkkiä…" if lookup else "Haetaan aikajanaa…")
         info = command(base+["--ignore-config","--no-playlist","--playlist-items","1","--skip-download","--dump-single-json",
-            "--socket-timeout","8" if lookup else "15","--retries","0" if lookup else "2",
+            "--socket-timeout","8" if lookup else "15","--retries","0","--extractor-retries","0","--fragment-retries","0",
             arguments(job,work)[-1]],True)
         info = details(info)
         if lookup:
